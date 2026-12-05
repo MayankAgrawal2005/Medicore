@@ -1,3 +1,4 @@
+
 services:
   - type: web
     name: medicore-backend
@@ -5,7 +6,7 @@ services:
     plan: free
     region: singapore
     branch: main
-    buildCommand: npm ci && npm --workspace=@medicore/shared run build && npm --workspace=@medicore/backend exec -- prisma generate && npm --workspace=@medicore/backend run build
+    buildCommand: npm ci --include=dev && npm --workspace=@medicore/shared run build && npm --workspace=@medicore/backend exec -- prisma generate && npm --workspace=@medicore/backend run build
     startCommand: node apps/backend/dist/server.js
     healthCheckPath: /api/v1/health
     envVars:
@@ -22,7 +23,7 @@ services:
       - key: DIRECT_URL
         sync: false
       - key: DATABASE_SSL_CA_PATH
-        value: ./certs/prod-ca-2021.crt
+        value: /etc/secrets/prod-ca-2021.crt
       - key: JWT_ACCESS_SECRET
         sync: false
       - key: JWT_REFRESH_SECRET
@@ -47,6 +48,12 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      - key: SMTP_FROM
+        value: onboarding@resend.dev
+      - key: SMTP_FROM_NAME
+        value: MediCore
+      - key: INVITATION_TOKEN_TTL_HOURS
+        value: "24"
 
   - type: web
     name: medicore-analytics
@@ -54,7 +61,7 @@ services:
     plan: free
     region: singapore
     branch: main
-    rootDir: services/analytics
+    rootDir: apps/analytics
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
@@ -68,7 +75,7 @@ services:
     plan: free
     region: singapore
     branch: main
-    rootDir: services/fhir-mock
+    rootDir: integrations/fhir-mock
     buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /health
@@ -82,7 +89,7 @@ services:
     plan: free
     region: singapore
     branch: main
-    rootDir: services/sms-sandbox
+    rootDir: integrations/sms-sandbox
     buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /health
