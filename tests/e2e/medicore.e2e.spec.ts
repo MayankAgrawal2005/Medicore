@@ -37,6 +37,12 @@ test.describe('MediCore Phase 02 End-to-End Workflows (All 7 Roles)', () => {
     await slotBtn.click();
     await expect(patPage.getByText(/Appointment booked successfully/i)).toBeVisible();
     await patPage.screenshot({ path: `${SCREENSHOT_DIR}/08-patient-booking.png`, fullPage: true });
+
+    // Phase 03: Verify patient cannot access admin analytics or integrations
+    await patPage.goto('/admin/analytics');
+    await expect(patPage.getByText(/Access Denied/i)).toBeVisible();
+    await patPage.goto('/admin/integrations');
+    await expect(patPage.getByText(/Access Denied/i)).toBeVisible();
     await patCtx.close();
 
     // 2. Receptionist dashboard + check-in
@@ -93,6 +99,18 @@ test.describe('MediCore Phase 02 End-to-End Workflows (All 7 Roles)', () => {
     await admPage.screenshot({ path: `${SCREENSHOT_DIR}/07-admin-dashboard.png`, fullPage: true });
     await admPage.goto('/admin/audit-logs');
     await expect(admPage.getByText(/Security Audit Logs/i)).toBeVisible();
+
+    // Phase 03: Admin operational analytics & interoperability console
+    await admPage.goto('/admin/analytics');
+    await expect(admPage.getByText(/Operational Analytics \(Educational\)/i)).toBeVisible();
+    await expect(admPage.getByText(/Appointment Utilization/i)).toBeVisible({ timeout: 15000 });
+    await admPage.screenshot({ path: 'evidence/phase-03/screenshots/10-admin-analytics.png', fullPage: true });
+
+    await admPage.goto('/admin/integrations');
+    await expect(admPage.getByText(/Integrations & Outbox Monitor/i)).toBeVisible();
+    await expect(admPage.getByText(/Outbox Pending/i)).toBeVisible({ timeout: 15000 });
+    await admPage.screenshot({ path: 'evidence/phase-03/screenshots/11-admin-integrations.png', fullPage: true });
+
     // Verify admin cannot access clinical /doctor workspace
     await admPage.goto('/doctor');
     await expect(admPage.getByText(/Access Denied/i)).toBeVisible();

@@ -7,6 +7,7 @@ import { csrfProtection } from './middleware/csrf';
 import { errorHandler } from './middleware/errorHandler';
 import { apiRateLimiter } from './middleware/rateLimiters';
 import { requestIdMiddleware } from './middleware/requestId';
+import { analyticsRouter } from './modules/analytics/analytics.routes';
 import { auditRouter } from './modules/audit/audit.routes';
 import { appointmentsRouter } from './modules/appointments/appointments.routes';
 import { waitlistRouter } from './modules/appointments/waitlist.routes';
@@ -15,6 +16,7 @@ import { billingRouter } from './modules/billing/billing.routes';
 import { consentsRouter } from './modules/consents/consents.routes';
 import { encountersRouter } from './modules/encounters/encounters.routes';
 import { healthRouter } from './modules/health/health.routes';
+import { integrationsRouter } from './modules/integrations/integrations.routes';
 import { labsRouter } from './modules/labs/labs.routes';
 import { notificationsRouter } from './modules/notifications/notifications.routes';
 import { careAssignmentsRouter } from './modules/organization/careAssignments.routes';
@@ -74,6 +76,8 @@ export function createApp() {
   apiV1.use('/invoices', billingRouter);
   apiV1.use('/consents', consentsRouter);
   apiV1.use('/audit-logs', auditRouter);
+  apiV1.use('/analytics', analyticsRouter);
+  apiV1.use('/integrations', integrationsRouter);
   apiV1.use('/notifications', notificationsRouter);
 
   app.use('/api/v1', apiV1);

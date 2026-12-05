@@ -1,0 +1,9 @@
+{
+  "name": "medicore-fhir-mock",
+  "version": "0.1.0",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

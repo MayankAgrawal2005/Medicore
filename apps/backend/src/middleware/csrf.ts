@@ -22,7 +22,7 @@ export function issueCsrfCookie(res: Response): string {
 }
 
 export function csrfProtection(req: Request, _res: Response, next: NextFunction): void {
-  if (SAFE_METHODS.has(req.method)) {
+  if (SAFE_METHODS.has(req.method) || req.path.startsWith('/api/v1/integrations/webhooks/')) {
     next();
     return;
   }

@@ -12,7 +12,18 @@ const envSchema = z.object({
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL: z.string().default('7d'),
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
-  SEED_DEFAULT_PASSWORD: z.string().optional()
+  SEED_DEFAULT_PASSWORD: z.string().optional(),
+  ANALYTICS_SERVICE_URL: z.string().default('http://127.0.0.1:8000'),
+  INTERNAL_SERVICE_TOKEN: z.string().default(''),
+  FHIR_BASE_URL: z.string().default('http://127.0.0.1:8081/fhir'),
+  FHIR_SERVICE_TOKEN: z.string().default(''),
+  SMS_SANDBOX_URL: z.string().default('http://127.0.0.1:8082'),
+  SMS_SANDBOX_TOKEN: z.string().default(''),
+  SMTP_HOST: z.string().default('127.0.0.1'),
+  SMTP_PORT: z.coerce.number().int().default(1025),
+  SMTP_FROM: z.string().default('noreply@medicore.example'),
+  WEBHOOK_SIGNING_SECRET: z.string().default(''),
+  REDIS_URL: z.string().default('redis://127.0.0.1:6379')
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

@@ -1,0 +1,101 @@
+{
+  "appointments": {
+    "quality": {
+      "total_received": 8,
+      "valid_count": 4,
+      "rejected_count": 4,
+      "duplicate_count": 1,
+      "missing_optional_counts": {
+        "checked_in_at": 2,
+        "encounter_started_at": 3,
+        "completed_at": 3
+      },
+      "errors": [
+        {
+          "row_index": 4,
+          "record_id": "APT-001",
+          "reason": "Duplicate appointment_id"
+        },
+        {
+          "row_index": 5,
+          "record_id": "APT-BAD-TS",
+          "reason": "Timestamp/timezone error: Invalid isoformat string: 'not-a-timestamp'"
+        },
+        {
+          "row_index": 6,
+          "record_id": "APT-BAD-RANGE",
+          "reason": "Timestamp/timezone error: end_at must be after start_at"
+        },
+        {
+          "row_index": 7,
+          "record_id": null,
+          "reason": "Missing required identifier or department"
+        }
+      ]
+    },
+    "status_counts": {
+      "COMPLETED": 1,
+      "CANCELLED": 1,
+      "NO_SHOW": 1,
+      "SCHEDULED": 1
+    },
+    "department_counts": {
+      "Cardiology": 2,
+      "Neurology": 2
+    },
+    "completion_rate": 25.0,
+    "cancellation_rate": 25.0,
+    "no_show_rate": 25.0,
+    "denominator_total": 4,
+    "wait_time_minutes_mean": 15.0,
+    "wait_time_minutes_median": 15.0,
+    "wait_time_valid_count": 1
+  },
+  "laboratory": {
+    "quality": {
+      "total_received": 7,
+      "valid_count": 3,
+      "rejected_count": 4,
+      "duplicate_count": 1,
+      "missing_optional_counts": {
+        "collected_at": 1,
+        "published_at": 1
+      },
+      "errors": [
+        {
+          "row_index": 3,
+          "record_id": "LAB-001",
+          "reason": "Duplicate lab_order_id"
+        },
+        {
+          "row_index": 4,
+          "record_id": "LAB-BAD-UNIT",
+          "reason": "Value/unit/reference error: Incompatible units: mg/dL -> 10^9/L"
+        },
+        {
+          "row_index": 5,
+          "record_id": "LAB-BAD-NUM",
+          "reason": "Value/unit/reference error: Non-finite numeric value"
+        },
+        {
+          "row_index": 6,
+          "record_id": "LAB-BAD-REF",
+          "reason": "Value/unit/reference error: could not convert string to float: 'invalid'"
+        }
+      ]
+    },
+    "status_counts": {
+      "COMPLETED": 2,
+      "ORDERED": 1
+    },
+    "test_code_counts": {
+      "CBC-SYN": 1,
+      "GLU-SYN": 1,
+      "HGB-SYN": 1
+    },
+    "abnormal_count": 1,
+    "turnaround_minutes_mean": 85.0,
+    "turnaround_minutes_median": 85.0,
+    "turnaround_valid_count": 2
+  }
+}

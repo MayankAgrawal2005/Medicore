@@ -11,6 +11,8 @@ services:
       - "127.0.0.1:5433:5432"
     volumes:
       - medicore_pg_test_data:/var/lib/postgresql/data
+    networks:
+      - medicore_private
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U medicore_test -d medicore_test"]
       interval: 5s
@@ -23,11 +25,179 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:6379:6379"
+    volumes:
+      - medicore_redis_data:/data
+    networks:
+      - medicore_private
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: medicore-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    networks:
+      - medicore_private
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  analytics:
+    build:
+      context: ./apps/analytics
+      dockerfile: Dockerfile
+    container_name: medicore-analytics
+    profiles: ["full"]
+    restart: unless-stopped
+    environment:
+      ANALYTICS_PORT: "8000"
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      DEFAULT_TIMEZONE: Asia/Kolkata
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - medicore_private
+    mem_limit: 512m
+
+  fhir-mock:
+    build:
+      context: ./integrations/fhir-mock
+      dockerfile: Dockerfile
+    container_name: medicore-fhir-mock
+    profiles: ["full"]
+    restart: unless-stopped
+    environment:
+      PORT: "8081"
+      FHIR_SERVICE_TOKEN: ${FHIR_SERVICE_TOKEN:-}
+    ports:
+      - "127.0.0.1:8081:8081"
+    networks:
+      - medicore_private
+    mem_limit: 256m
+
+  sms-sandbox:
+    build:
+      context: ./integrations/sms-sandbox
+      dockerfile: Dockerfile
+    container_name: medicore-sms-sandbox
+    profiles: ["full"]
+    restart: unless-stopped
+    environment:
+      PORT: "8082"
+      SMS_SANDBOX_TOKEN: ${SMS_SANDBOX_TOKEN:-}
+    ports:
+      - "127.0.0.1:8082:8082"
+    networks:
+      - medicore_private
+    mem_limit: 256m
+
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    container_name: medicore-backend
+    profiles: ["full"]
+    restart: unless-stopped
+    env_file:
+      - ./apps/backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      REDIS_URL: redis://redis-local:6379
+      ANALYTICS_SERVICE_URL: http://analytics:8000
+      FHIR_BASE_URL: http://fhir-mock:8081/fhir
+      SMS_SANDBOX_URL: http://sms-sandbox:8082
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      NODE_EXTRA_CA_CERTS: /etc/ssl/certs/supabase-ca.crt
+    volumes:
+      - ./certs/prod-ca-2021.crt:/etc/ssl/certs/supabase-ca.crt:ro
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      redis-local:
+        condition: service_healthy
+      analytics:
+        condition: service_healthy
+      fhir-mock:
+        condition: service_healthy
+      sms-sandbox:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    networks:
+      - medicore_private
+    mem_limit: 512m
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    container_name: medicore-worker
+    profiles: ["full"]
+    restart: unless-stopped
+    command: ["node", "apps/backend/dist/workers/worker.js"]
+    env_file:
+      - ./apps/backend/.env
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://redis-local:6379
+      FHIR_BASE_URL: http://fhir-mock:8081/fhir
+      SMS_SANDBOX_URL: http://sms-sandbox:8082
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      NODE_EXTRA_CA_CERTS: /etc/ssl/certs/supabase-ca.crt
+    volumes:
+      - ./certs/prod-ca-2021.crt:/etc/ssl/certs/supabase-ca.crt:ro
+    depends_on:
+      redis-local:
+        condition: service_healthy
+      fhir-mock:
+        condition: service_healthy
+      sms-sandbox:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    networks:
+      - medicore_private
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f worker.js || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    mem_limit: 384m
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+    container_name: medicore-frontend
+    profiles: ["full"]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:4000/api/v1
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - medicore_private
+    mem_limit: 512m
+
+networks:
+  medicore_private:
+    driver: bridge
+
 volumes:
   medicore_pg_test_data:
+  medicore_redis_data:

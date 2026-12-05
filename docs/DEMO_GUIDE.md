@@ -1,4 +1,4 @@
-# MediCore — Phase 02 Demonstration Guide
+# MediCore — Demonstration Guide (Phase 03)
 
 > **Disclaimer:** MediCore – Educational Healthcare Simulation Platform. All patient records, clinical information and transactions are synthetic or simulated. Not intended for real-world clinical use.
 
@@ -24,3 +24,5 @@ The shared local demo password is stored in `SEED_DEFAULT_PASSWORD` inside your 
 6. Sign in as **Lab Technician** (`lab.fischer@medicore.example`) → `/lab/orders` → Collect → Start Processing → Enter Result → Verify → Publish.
 7. Sign in as **Billing Officer** (`billing.morgan@medicore.example`) → `/billing/invoices` → issue invoice and record a simulated INR payment.
 8. Sign in as **Hospital Admin** (`admin.reed@medicore.example`) → `/admin/audit-logs` → inspect the generated `ALLOW`/`DENY` audit trail.
+9. As **Hospital Admin**, open `/admin/analytics` to view FastAPI operational utilization, wait times, lab turnaround, and synthetic population charts, and `/admin/integrations` to monitor the FHIR R4/sandbox `OutboxEvent` queue and retry failed exports.
+10. Optionally run the full containerized stack with `docker-compose --profile full up -d --build` (Mailpit web UI at `http://127.0.0.1:8025`).
