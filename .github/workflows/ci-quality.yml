@@ -46,6 +46,16 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python analytics dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r apps/analytics/requirements.txt -r apps/analytics/requirements-dev.txt
+
       - name: Install dependencies from lockfile
         run: npm ci
 
@@ -67,5 +77,5 @@ jobs:
       - name: Build workspaces
         run: npm run build
 
-      - name: Run Assessment 01, 02, 03, 04, and 07 automated tests
-        run: npm run test && npm run test:frontend
+      - name: Run Assessment 01-08 automated tests
+        run: npm run test && npm run test:frontend && (cd apps/analytics && pytest tests -v)

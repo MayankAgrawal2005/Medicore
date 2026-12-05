@@ -12,6 +12,7 @@ import {
 import * as argon2 from 'argon2';
 import { spawn, ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -74,8 +75,18 @@ describe('Assessments 06 & 08 – FastAPI Analytics, FHIR R4 Exchange, Sandboxes
       stdio: 'ignore'
     });
 
+    const winVenvPython = path.join(repoRoot, 'apps/analytics/.venv/Scripts/python.exe');
+    const posixVenvPython = path.join(repoRoot, 'apps/analytics/.venv/bin/python');
+    const pythonExe = fs.existsSync(winVenvPython)
+      ? winVenvPython
+      : fs.existsSync(posixVenvPython)
+        ? posixVenvPython
+        : process.platform === 'win32'
+          ? 'python'
+          : 'python3';
+
     analyticsProc = spawn(
-      path.join(repoRoot, 'apps/analytics/.venv/Scripts/python.exe'),
+      pythonExe,
       ['-m', 'uvicorn', 'app.main:app', '--app-dir', path.join(repoRoot, 'apps/analytics'), '--host', '127.0.0.1', '--port', '18000'],
       {
         env: { ...process.env, INTERNAL_SERVICE_TOKEN: internalToken },
