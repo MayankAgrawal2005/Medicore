@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+:root {
+  --font-poppins: 'Poppins';
+  --font-space-grotesk: 'Space Grotesk';
+  --font-orbitron: 'Orbitron';
+}
+
 @theme inline {
   --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-orbitron), var(--font-space-grotesk), ui-sans-serif, sans-serif;

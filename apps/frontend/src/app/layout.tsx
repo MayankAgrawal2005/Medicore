@@ -1,28 +1,6 @@
 import type { Metadata } from 'next';
-import { Orbitron, Poppins, Space_Grotesk } from 'next/font/google';
 import { Providers } from '../components/Providers';
 import './globals.css';
-
-const orbitron = Orbitron({
-  subsets: ['latin'],
-  weight: ['600', '700', '800'],
-  variable: '--font-orbitron',
-  display: 'swap'
-});
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
-  variable: '--font-space-grotesk',
-  display: 'swap'
-});
-
-const poppins = Poppins({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-poppins',
-  display: 'swap'
-});
 
 export const metadata: Metadata = {
   title: 'MediCore — Connected Healthcare Operations Platform',
@@ -36,7 +14,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${orbitron.variable} ${spaceGrotesk.variable} ${poppins.variable}`}>
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800&family=Poppins:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+        />
+      </head>
       <body className="min-h-screen bg-[#F5F8FC] font-sans text-[#0F172A] antialiased selection:bg-blue-100 selection:text-blue-900">
         <Providers>{children}</Providers>
       </body>
