@@ -1,1 +1,80 @@
 @import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-orbitron), var(--font-space-grotesk), ui-sans-serif, sans-serif;
+  --font-heading: var(--font-space-grotesk), var(--font-poppins), ui-sans-serif, sans-serif;
+}
+
+@layer base {
+  body {
+    background-color: #F5F8FC;
+    color: #0F172A;
+    font-family: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-space-grotesk), var(--font-poppins), ui-sans-serif, sans-serif;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    border-radius: 0.75rem;
+    border-color: #E2E8F0;
+    background-color: #FFFFFF;
+    color: #0F172A;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: #2563EB;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  }
+}
+
+.font-orbitron {
+  font-family: var(--font-orbitron), var(--font-space-grotesk), sans-serif;
+}
+
+.font-heading {
+  font-family: var(--font-space-grotesk), var(--font-poppins), sans-serif;
+}
+
+.mc-glass {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.mc-card {
+  border-radius: 1rem;
+  border: 1px solid #E2E8F0;
+  background-color: #FFFFFF;
+  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.05);
+}
+
+.mc-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  background: linear-gradient(135deg, #2563EB 0%, #0D9488 100%);
+  color: #FFFFFF;
+  font-weight: 600;
+  transition: transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+  box-shadow: 0 6px 16px -4px rgba(37, 99, 235, 0.32);
+}
+
+.mc-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -4px rgba(37, 99, 235, 0.38);
+}
+
+.mc-btn-primary:disabled {
+  opacity: 0.6;
+}
