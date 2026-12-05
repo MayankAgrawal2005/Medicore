@@ -53,11 +53,23 @@ export class AuditService {
     action?: string;
     outcome?: AuditOutcome;
     resourceType?: string;
+    actorUserId?: string;
+    requestId?: string;
+    from?: string;
+    to?: string;
   }) {
     const where: Prisma.AuditLogWhereInput = {};
     if (params.action) where.action = params.action;
     if (params.outcome) where.outcome = params.outcome;
     if (params.resourceType) where.resourceType = params.resourceType;
+    if (params.actorUserId) where.actorUserId = params.actorUserId;
+    if (params.requestId) where.requestId = params.requestId;
+    if (params.from || params.to) {
+      where.createdAt = {
+        ...(params.from ? { gte: new Date(params.from) } : {}),
+        ...(params.to ? { lte: new Date(params.to) } : {})
+      };
+    }
 
     const skip = (params.page - 1) * params.limit;
 

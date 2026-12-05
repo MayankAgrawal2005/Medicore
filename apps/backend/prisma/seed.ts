@@ -556,6 +556,54 @@ export async function runSeed(client: PrismaClient = prisma) {
     });
   }
 
+  // 10. Phase 02 Demo Items (Draft Rx, Pending Lab Order, Draft INR Invoice, Notifications — idempotent)
+  const existingNotifs = await client.notification.count();
+  if (existingNotifs === 0) {
+    await client.notification.createMany({
+      data: [
+        {
+          userId: patients[0].userId,
+          channel: 'IN_APP',
+          subject: 'Synthetic Appointment Reminder',
+          bodyPreview: 'You have an upcoming synthetic cardiology follow-up scheduled.',
+          status: 'SENT',
+          sentAt: new Date()
+        },
+        {
+          userId: patients[0].userId,
+          channel: 'IN_APP',
+          subject: 'Laboratory Result Published',
+          bodyPreview: 'Synthetic Complete Blood Count result is available in your portal.',
+          status: 'SENT',
+          sentAt: new Date()
+        }
+      ]
+    });
+  }
+
+  await client.invoice.upsert({
+    where: { invoiceNumber: 'INV-SYN-0002' },
+    update: {},
+    create: {
+      patientId: patients[0].id,
+      invoiceNumber: 'INV-SYN-0002',
+      status: InvoiceStatus.ISSUED,
+      currency: 'INR',
+      totalCents: 150000,
+      issuedAt: new Date('2026-12-12T10:00:00.000Z'),
+      items: {
+        create: [
+          {
+            description: 'Synthetic Follow-up Consultation',
+            quantity: 1,
+            unitPriceCents: 150000,
+            lineTotalCents: 150000
+          }
+        ]
+      }
+    }
+  });
+
   return {
     departmentsCount: await client.department.count(),
     usersCount: await client.user.count(),

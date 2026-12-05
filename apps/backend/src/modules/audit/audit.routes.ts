@@ -11,7 +11,11 @@ const querySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   action: z.string().max(80).optional(),
   outcome: z.nativeEnum(AuditOutcome).optional(),
-  resourceType: z.string().max(64).optional()
+  resourceType: z.string().max(64).optional(),
+  actorUserId: z.string().uuid().optional(),
+  requestId: z.string().max(64).optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional()
 });
 
 export const auditRouter = Router();
