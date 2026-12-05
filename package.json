@@ -14,7 +14,7 @@
     "dev:backend": "npm --workspace=@medicore/backend run dev",
     "build": "npm --workspace=@medicore/shared run build && npm --workspace=@medicore/backend run build && npm --workspace=@medicore/frontend run build",
     "lint": "npm --workspace=@medicore/backend run lint && npm --workspace=@medicore/frontend run lint",
-    "typecheck": "npm --workspace=@medicore/shared run typecheck && npm --workspace=@medicore/backend run typecheck && npm --workspace=@medicore/frontend run typecheck",
+    "typecheck": "npm --workspace=@medicore/shared run build && npm --workspace=@medicore/backend run typecheck && npm --workspace=@medicore/frontend run typecheck",
     "test": "npm --workspace=@medicore/backend run test",
     "test:db": "npm --workspace=@medicore/backend run test:db",
     "test:backend": "npm --workspace=@medicore/backend run test:backend",
