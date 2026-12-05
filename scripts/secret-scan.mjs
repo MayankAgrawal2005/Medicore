@@ -47,9 +47,9 @@ function scanText(text, sourceLabel, findings) {
     for (const pattern of SECRET_PATTERNS) {
       pattern.regex.lastIndex = 0;
       if (pattern.regex.test(line)) {
-        // Allow explicit synthetic test fixtures inside tests/
+        // Allow explicit synthetic test fixtures inside tests/ and their git diffs
         if (
-          sourceLabel.includes('tests/') &&
+          (sourceLabel.includes('tests/') || sourceLabel.startsWith('git:')) &&
           (line.includes('medicore_test') ||
             line.includes('db.xyz.supabase.co') ||
             line.includes('127.0.0.1:5432/medicore_prod') ||

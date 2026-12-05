@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: false,
+    setupFiles: ['tests/setup/vitestEnv.ts'],
     fileParallelism: false,
     testTimeout: 30000,
     hookTimeout: 30000,

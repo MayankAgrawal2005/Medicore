@@ -65,7 +65,7 @@ describe('Assessment 04 – Clinical Data Security Integration Tests', () => {
     });
     const passwordHash = await argon2.hash(testPassword, { type: argon2.argon2id });
     const user = await prisma.user.create({
-      data: { email, passwordHash, role, isActive: true }
+      data: { email: email.trim().toLowerCase(), passwordHash, role, isActive: true }
     });
     const staff = await prisma.staff.create({
       data: {
@@ -94,7 +94,7 @@ describe('Assessment 04 – Clinical Data Security Integration Tests', () => {
   async function createPatientUser(email: string) {
     const passwordHash = await argon2.hash(testPassword, { type: argon2.argon2id });
     const user = await prisma.user.create({
-      data: { email, passwordHash, role: UserRole.PATIENT, isActive: true }
+      data: { email: email.trim().toLowerCase(), passwordHash, role: UserRole.PATIENT, isActive: true }
     });
     const patient = await prisma.patient.create({
       data: {
