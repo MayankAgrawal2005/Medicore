@@ -24,6 +24,8 @@ function isExclusionConstraintError(err: unknown): boolean {
   return (
     msg.includes('appointments_no_provider_overlap') ||
     msg.includes('23P01') ||
+    msg.includes('40P01') ||
+    msg.includes('deadlock detected') ||
     msg.includes('exclusion constraint')
   );
 }
