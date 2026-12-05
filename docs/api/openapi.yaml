@@ -268,6 +268,13 @@ paths:
       responses:
         "200": { description: Current user returned }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/activate-staff:
+    post:
+      tags: [Auth]
+      summary: Activate staff account using single-use invitation token and set password
+      responses:
+        "200": { description: Staff account activated }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /patients:
     get:
@@ -331,10 +338,32 @@ paths:
         "200": { description: Staff list }
     post:
       tags: [Organization]
-      summary: Create staff account (HOSPITAL_ADMIN)
+      summary: Create staff account & send activation invite (HOSPITAL_ADMIN)
       security: [{ cookieAuth: [], csrfToken: [] }]
       responses:
         "201": { description: Staff created }
+  /staff/me/profile:
+    get:
+      tags: [Organization]
+      summary: Get current authenticated staff member profile
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Staff profile returned }
+    patch:
+      tags: [Organization]
+      summary: Update permitted personal fields on own staff profile
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200": { description: Staff profile updated }
+  /staff/{id}/resend-invite:
+    post:
+      tags: [Organization]
+      summary: Invalidate prior tokens and resend staff activation invite (HOSPITAL_ADMIN)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Invite resent }
   /providers:
     get:
       tags: [Organization]
@@ -362,6 +391,13 @@ paths:
         - { name: timezone, in: query, schema: { type: string, default: Asia/Kolkata } }
       responses:
         "200": { description: Available slots }
+  /care-assignments/options:
+    get:
+      tags: [Organization]
+      summary: List active patients and eligible doctors/nurses for care assignment creation
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Assignment dropdown options }
   /care-assignments:
     post:
       tags: [Organization]
