@@ -47,12 +47,15 @@ function scanText(text, sourceLabel, findings) {
     for (const pattern of SECRET_PATTERNS) {
       pattern.regex.lastIndex = 0;
       if (pattern.regex.test(line)) {
-        // Allow explicit synthetic test fixtures inside tests/ and their git diffs
+        // Allow explicit synthetic test fixtures and documented placeholders
         if (
-          (sourceLabel.includes('tests/') || sourceLabel.startsWith('git:')) &&
+          (sourceLabel.includes('tests/') || sourceLabel.startsWith('git:') || sourceLabel.startsWith('docs/')) &&
           (line.includes('medicore_test') ||
             line.includes('db.xyz.supabase.co') ||
             line.includes('127.0.0.1:5432/medicore_prod') ||
+            line.includes('db.internal:5432/postgres') ||
+            line.includes('aws-0-<region>.pooler.supabase.com') ||
+            line.includes('process.env.TEST_DATABASE_URL') ||
             line.includes('test-access-secret-') ||
             line.includes('test-refresh-secret-'))
         ) {

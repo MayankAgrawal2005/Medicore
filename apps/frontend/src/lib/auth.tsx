@@ -3,7 +3,7 @@
 import { UserRole } from '@medicore/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useEffect, useRef } from 'react';
 import { ApiError, apiFetch } from './api';
 
 export interface AuthUser {
@@ -64,6 +64,7 @@ const AuthContext = createContext<AuthContextValue>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const lastUserIdRef = useRef<string | null>(null);
 
   const { data, isLoading, refetch } = useQuery<AuthUser | null>({
     queryKey: ['auth', 'me'],
@@ -81,6 +82,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     retry: false,
     staleTime: 60_000
   });
+
+  useEffect(() => {
+    const currentId = data?.id ?? null;
+    if (lastUserIdRef.current && lastUserIdRef.current !== currentId) {
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' });
+    }
+    lastUserIdRef.current = currentId;
+  }, [data?.id, queryClient]);
 
   const logout = async () => {
     try {

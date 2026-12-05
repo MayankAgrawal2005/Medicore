@@ -14,6 +14,7 @@ import { waitlistRouter } from './modules/appointments/waitlist.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { billingRouter } from './modules/billing/billing.routes';
 import { consentsRouter } from './modules/consents/consents.routes';
+import { createSwaggerRouter } from './modules/docs/swagger.routes';
 import { encountersRouter } from './modules/encounters/encounters.routes';
 import { healthRouter } from './modules/health/health.routes';
 import { integrationsRouter } from './modules/integrations/integrations.routes';
@@ -81,6 +82,7 @@ export function createApp() {
   apiV1.use('/notifications', notificationsRouter);
 
   app.use('/api/v1', apiV1);
+  app.use('/api/docs', createSwaggerRouter());
 
   app.use((_req, _res, next) => {
     next(new NotFoundError('Endpoint not found'));

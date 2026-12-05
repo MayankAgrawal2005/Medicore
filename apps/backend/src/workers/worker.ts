@@ -8,7 +8,7 @@ import {
 } from '../modules/integrations/integrations.service';
 import { logError, logInfo } from '../utils/logger';
 
-function startWorker() {
+export function startEmbeddedWorker() {
   const env = getEnv();
   const connection = { url: env.REDIS_URL, maxRetriesPerRequest: null };
 
@@ -55,10 +55,17 @@ function startWorker() {
 
   logInfo('MediCore BullMQ worker started');
 
-  const shutdown = async (signal: string) => {
-    logInfo('Worker graceful shutdown initiated', { signal });
+  return async () => {
     clearInterval(timer);
     await Promise.allSettled([fhirWorker.close(), notifWorker.close()]);
+  };
+}
+
+if (require.main === module) {
+  const stopWorkers = startEmbeddedWorker();
+  const shutdown = async (signal: string) => {
+    logInfo('Worker graceful shutdown initiated', { signal });
+    await stopWorkers();
     await disconnectPrisma();
     process.exit(0);
   };
@@ -66,5 +73,3 @@ function startWorker() {
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
-
-startWorker();

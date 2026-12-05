@@ -1,14 +1,19 @@
-name: MediCore Phase 01 Quality Checks
+name: MediCore Quality & CI Checks
 
 on:
   push:
-    branches: [main, feat/core-platform]
+    branches: [main, 'feat/**']
   pull_request:
-    branches: [main, feat/core-platform]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   quality-and-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres-test:
@@ -25,10 +30,21 @@ jobs:
           --health-timeout=5s
           --health-retries=10
 
+      redis-local:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
     env:
       DATABASE_URL: postgresql://medicore_test:medicore_test_password@127.0.0.1:5433/medicore_test?schema=public
       DIRECT_URL: postgresql://medicore_test:medicore_test_password@127.0.0.1:5433/medicore_test?schema=public
       TEST_DATABASE_URL: postgresql://medicore_test:medicore_test_password@127.0.0.1:5433/medicore_test?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
       JWT_ACCESS_SECRET: ci-test-access-secret-minimum-32-characters-long
       JWT_REFRESH_SECRET: ci-test-refresh-secret-minimum-32-characters-long
       FRONTEND_URL: http://localhost:3000
@@ -56,14 +72,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r apps/analytics/requirements.txt -r apps/analytics/requirements-dev.txt
 
-      - name: Install dependencies from lockfile
+      - name: Install Node dependencies from lockfile
         run: npm ci
 
       - name: Run secret scan
         run: npm run security:scan
 
-      - name: Generate Prisma Client
-        run: npm run db:generate
+      - name: Validate Prisma schema & generate client
+        run: |
+          npx --workspace=@medicore/backend prisma validate
+          npm run db:generate
 
       - name: Apply Prisma migrations to isolated CI Postgres
         run: npm run db:migrate:deploy
@@ -77,5 +95,36 @@ jobs:
       - name: Build workspaces
         run: npm run build
 
-      - name: Run Assessment 01-08 automated tests
-        run: npm run test && npm run test:frontend && (cd apps/analytics && python -m pytest tests -v)
+      - name: Run automated tests & coverage (A01-A08, A12)
+        run: |
+          npm run test:coverage
+          npm run test:frontend
+          (cd apps/analytics && python -m pytest tests -v)
+
+      - name: Dependency security audits (Node & Python)
+        run: |
+          pip-audit -r apps/analytics/requirements.txt
+          npm audit --omit=dev --audit-level=critical
+
+  docker-builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: quality-and-tests
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build all Docker images & verify non-root / zero embedded secrets
+        run: |
+          docker build -t medicore-analytics:ci ./apps/analytics
+          docker build -t medicore-fhir-mock:ci ./integrations/fhir-mock
+          docker build -t medicore-sms-sandbox:ci ./integrations/sms-sandbox
+          docker build -t medicore-backend:ci -f ./apps/backend/Dockerfile .
+          docker build -t medicore-frontend:ci -f ./apps/frontend/Dockerfile .
+          for img in medicore-analytics:ci medicore-fhir-mock:ci medicore-sms-sandbox:ci medicore-backend:ci medicore-frontend:ci; do
+            uid=$(docker run --rm --entrypoint id $img -u)
+            test "$uid" != "0"
+            cnt=$(docker run --rm --entrypoint sh $img -c "find /app -maxdepth 4 \( -name '.env' -o -name '*.crt' \) 2>/dev/null | wc -l")
+            test "$cnt" -eq 0
+          done

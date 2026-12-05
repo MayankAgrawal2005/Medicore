@@ -1,11 +1,16 @@
 import {
   AppointmentStatus,
   AuditOutcome,
+  CareAssignmentRole,
+  EncounterStatus,
+  LabOrderStatus,
   Prisma,
   PrismaClient,
   UserRole,
   WaitlistStatus
 } from '@prisma/client';
+import { DateTime } from 'luxon';
+import { getEnv } from '../../config/env';
 import { getPrisma } from '../../config/prisma';
 import { AuthenticatedUser } from '../../middleware/authenticate';
 import { idempotencyService } from '../../services/idempotency.service';
@@ -16,7 +21,7 @@ import {
   ForbiddenError,
   NotFoundError
 } from '../../utils/errors';
-import { isIntervalWithinAvailability } from '../../utils/timezone';
+import { DEFAULT_HOSPITAL_TIMEZONE, isIntervalWithinAvailability } from '../../utils/timezone';
 import { auditService } from '../audit/audit.service';
 
 function isExclusionConstraintError(err: unknown): boolean {
@@ -75,7 +80,8 @@ export class AppointmentsService {
               timezone: true,
               staff: { select: { firstName: true, lastName: true } }
             }
-          }
+          },
+          encounter: { select: { id: true, status: true } }
         }
       }),
       this.prisma.appointment.count({ where })
@@ -237,6 +243,98 @@ export class AppointmentsService {
     }
   }
 
+  private async revokeConsultingAssignmentIfUnused(
+    tx: Prisma.TransactionClient,
+    patientId: string,
+    providerStaffId: string,
+    providerId: string
+  ) {
+    const [otherActiveAppts, openEncounters, pendingLabs] = await Promise.all([
+      tx.appointment.count({
+        where: {
+          patientId,
+          providerId,
+          status: { in: [AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_PROGRESS] }
+        }
+      }),
+      tx.encounter.count({
+        where: {
+          patientId,
+          providerId,
+          status: { in: [EncounterStatus.OPEN, EncounterStatus.IN_PROGRESS] }
+        }
+      }),
+      tx.labOrder.count({
+        where: {
+          patientId,
+          orderedByProviderId: providerId,
+          status: { notIn: [LabOrderStatus.COMPLETED, LabOrderStatus.CANCELLED] }
+        }
+      })
+    ]);
+
+    if (otherActiveAppts === 0 && openEncounters === 0 && pendingLabs === 0) {
+      await tx.careAssignment.updateMany({
+        where: {
+          patientId,
+          staffId: providerStaffId,
+          role: CareAssignmentRole.CONSULTING_DOCTOR,
+          isActive: true
+        },
+        data: { isActive: false, endedAt: new Date() }
+      });
+    }
+  }
+
+  async confirmAppointment(actor: AuthenticatedUser, id: string, requestId: string) {
+    const appt = await this.prisma.appointment.findUnique({
+      where: { id },
+      include: { patient: true, provider: true }
+    });
+    if (!appt) throw new NotFoundError('Appointment not found');
+
+    if (actor.role === UserRole.DOCTOR && appt.provider.staffId !== actor.staffId) {
+      throw new ForbiddenError('Cannot confirm another provider appointment');
+    } else if (actor.role !== UserRole.RECEPTIONIST && actor.role !== UserRole.DOCTOR) {
+      throw new ForbiddenError('Only receptionists or the assigned doctor can confirm appointments');
+    }
+
+    if (appt.status === AppointmentStatus.CONFIRMED) {
+      return appt;
+    }
+    if (appt.status !== AppointmentStatus.SCHEDULED) {
+      throw new ConflictError(
+        `Cannot confirm appointment in status ${appt.status}`,
+        'INVALID_WORKFLOW_TRANSITION'
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.appointment.update({
+        where: { id },
+        data: { status: AppointmentStatus.CONFIRMED }
+      });
+      await auditService.record(
+        {
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          action: 'APPOINTMENT_CONFIRM',
+          resourceType: 'APPOINTMENT',
+          resourceId: id,
+          outcome: AuditOutcome.ALLOW,
+          requestId
+        },
+        { tx }
+      );
+      await createInAppNotification(tx, {
+        userId: appt.patient.userId,
+        subject: 'Appointment Confirmed',
+        bodyPreview: `Your appointment on ${appt.startAt.toISOString()} has been confirmed.`
+      });
+      return updated;
+    });
+  }
+
   async cancelAppointment(
     actor: AuthenticatedUser,
     id: string,
@@ -298,6 +396,8 @@ export class AppointmentsService {
         subject: 'Appointment Cancelled',
         bodyPreview: `Your appointment on ${appt.startAt.toISOString()} has been cancelled.`
       });
+
+      await this.revokeConsultingAssignmentIfUnused(tx, appt.patientId, appt.provider.staffId, appt.providerId);
 
       return updated;
     });
@@ -383,11 +483,52 @@ export class AppointmentsService {
     if (actor.role !== UserRole.RECEPTIONIST && actor.role !== UserRole.NURSE) {
       throw new ForbiddenError('Only receptionists or nurses can check in patients');
     }
-    const appt = await this.prisma.appointment.findUnique({ where: { id } });
+    const appt = await this.prisma.appointment.findUnique({
+      where: { id },
+      include: {
+        provider: {
+          select: {
+            id: true,
+            staffId: true,
+            timezone: true,
+            department: { select: { timezone: true } },
+            staff: { select: { userId: true } }
+          }
+        },
+        encounter: { select: { id: true, status: true } }
+      }
+    });
     if (!appt) throw new NotFoundError('Appointment not found');
 
     if (appt.status !== AppointmentStatus.SCHEDULED && appt.status !== AppointmentStatus.CONFIRMED) {
       throw new ConflictError(`Cannot check in appointment in status ${appt.status}`, 'INVALID_WORKFLOW_TRANSITION');
+    }
+
+    const env = getEnv();
+    if (env.NODE_ENV !== 'test' || process.env.ENFORCE_CHECKIN_WINDOW === 'true') {
+      const tz = appt.provider.timezone || appt.provider.department?.timezone || DEFAULT_HOSPITAL_TIMEZONE;
+      const nowLocal = DateTime.now().setZone(tz);
+      const startLocal = DateTime.fromJSDate(appt.startAt, { zone: 'utc' }).setZone(tz);
+      const endLocal = DateTime.fromJSDate(appt.endAt, { zone: 'utc' }).setZone(tz);
+
+      if (nowLocal.toISODate() !== startLocal.toISODate()) {
+        throw new ConflictError(
+          `Check-in is only permitted on the scheduled appointment date (${startLocal.toFormat('dd LLL yyyy')}, ${tz}).`,
+          'CHECKIN_WINDOW_INVALID'
+        );
+      }
+      if (nowLocal < startLocal.minus({ hours: 2 })) {
+        throw new ConflictError(
+          `Check-in opens 2 hours before the appointment (${startLocal.minus({ hours: 2 }).toFormat('HH:mm')} ${tz}).`,
+          'CHECKIN_WINDOW_INVALID'
+        );
+      }
+      if (nowLocal > endLocal.plus({ hours: 2 })) {
+        throw new ConflictError(
+          `Check-in window has closed for this appointment (${startLocal.toFormat('dd LLL yyyy HH:mm')} ${tz}).`,
+          'CHECKIN_WINDOW_INVALID'
+        );
+      }
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -395,6 +536,46 @@ export class AppointmentsService {
         where: { id },
         data: { status: AppointmentStatus.CHECKED_IN }
       });
+
+      await tx.careAssignment.upsert({
+        where: {
+          patientId_staffId_role: {
+            patientId: appt.patientId,
+            staffId: appt.provider.staffId,
+            role: CareAssignmentRole.CONSULTING_DOCTOR
+          }
+        },
+        create: {
+          patientId: appt.patientId,
+          staffId: appt.provider.staffId,
+          role: CareAssignmentRole.CONSULTING_DOCTOR,
+          isActive: true
+        },
+        update: {
+          isActive: true,
+          endedAt: null
+        }
+      });
+
+      const encounter =
+        appt.encounter ??
+        (await tx.encounter.create({
+          data: {
+            appointmentId: appt.id,
+            patientId: appt.patientId,
+            providerId: appt.providerId,
+            status: EncounterStatus.OPEN,
+            chiefComplaint: appt.reason
+          },
+          select: { id: true, status: true }
+        }));
+
+      await createInAppNotification(tx, {
+        userId: appt.provider.staff.userId,
+        subject: 'Patient Checked In',
+        bodyPreview: `A patient has checked in for "${appt.reason}". Consultation is ready.`
+      });
+
       await auditService.record(
         {
           actorUserId: actor.userId,
@@ -403,11 +584,12 @@ export class AppointmentsService {
           resourceType: 'APPOINTMENT',
           resourceId: id,
           outcome: AuditOutcome.ALLOW,
-          requestId
+          requestId,
+          reasonCode: 'AUTO_CONSULTING_CARE_ASSIGNED'
         },
         { tx }
       );
-      return updated;
+      return { ...updated, encounter };
     });
   }
 
@@ -442,6 +624,7 @@ export class AppointmentsService {
         },
         { tx }
       );
+      await this.revokeConsultingAssignmentIfUnused(tx, appt.patientId, appt.provider.staffId, appt.providerId);
       return updated;
     });
   }

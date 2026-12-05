@@ -3,9 +3,9 @@ import { Providers } from '../components/Providers';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'MediCore — Educational Healthcare Simulation Platform',
+  title: 'MediCore — Connected Healthcare Operations Platform',
   description:
-    'MediCore – Educational Healthcare Simulation Platform. All patient records, clinical information and transactions are synthetic or simulated.'
+    'MediCore — Educational healthcare simulation. All patient records, clinical information and transactions are simulated.'
 };
 
 export default function RootLayout({
@@ -15,7 +15,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800&family=Poppins:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+        />
+      </head>
+      <body className="min-h-screen bg-[#F5F8FC] font-sans text-[#0F172A] antialiased selection:bg-blue-100 selection:text-blue-900">
         <Providers>{children}</Providers>
       </body>
     </html>

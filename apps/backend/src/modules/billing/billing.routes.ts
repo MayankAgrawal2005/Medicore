@@ -60,6 +60,15 @@ billingRouter.post('/', requireAuth, async (req, res, next) => {
   }
 });
 
+billingRouter.get('/billable-visits', requireAuth, async (req, res, next) => {
+  try {
+    const items = await billingService.listBillableVisits(req.authUser!);
+    sendSuccess(res, { items });
+  } catch (err) {
+    next(err);
+  }
+});
+
 billingRouter.get('/:id', requireAuth, async (req, res, next) => {
   try {
     const { id } = idParam.parse(req.params);

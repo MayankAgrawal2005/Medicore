@@ -1,6 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const boolFromEnv = (defaultVal: boolean) =>
+  z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().toLowerCase() === 'true' : v === undefined ? defaultVal : Boolean(v)),
+    z.boolean()
+  );
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -19,9 +25,17 @@ const envSchema = z.object({
   FHIR_SERVICE_TOKEN: z.string().default(''),
   SMS_SANDBOX_URL: z.string().default('http://127.0.0.1:8082'),
   SMS_SANDBOX_TOKEN: z.string().default(''),
-  SMTP_HOST: z.string().default('127.0.0.1'),
-  SMTP_PORT: z.coerce.number().int().default(1025),
-  SMTP_FROM: z.string().default('noreply@medicore.example'),
+  SMTP_HOST: z.string().trim().default(process.env.DEFAULT_SMTP_HOST || '127.0.0.1'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  SMTP_SECURE: boolFromEnv(false),
+  SMTP_USER: z.string().trim().default(''),
+  SMTP_PASS: z.string().default(''),
+  SMTP_FROM: z.string().trim().default('noreply@medicore.example'),
+  SMTP_FROM_NAME: z.string().trim().default('MediCore Healthcare Simulation'),
+  EMAIL_EXTERNAL_ENABLED: boolFromEnv(false),
+  EMAIL_PROVIDER: z.enum(['smtp', 'resend']).default('smtp'),
+  RESEND_API_KEY: z.string().trim().default(''),
+  INVITATION_TOKEN_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   WEBHOOK_SIGNING_SECRET: z.string().default(''),
   REDIS_URL: z.string().default('redis://127.0.0.1:6379')
 });

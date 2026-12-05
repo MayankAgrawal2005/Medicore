@@ -1,6 +1,6 @@
 import { AuditOutcome, PrismaClient, UserRole } from '@prisma/client';
 import * as argon2 from 'argon2';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getPrisma } from '../../config/prisma';
 import {
   BadRequestError,
@@ -435,6 +435,79 @@ export class AuthService {
     }
 
     return user;
+  }
+
+  async activateStaffAccount(rawToken: string, newPassword: string, requestId: string) {
+    const tokenHash = createHash('sha256').update(rawToken.trim()).digest('hex');
+    const record = await this.prisma.staffActivationToken.findUnique({
+      where: { tokenHash },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            isActive: true,
+            staff: { select: { id: true, isActive: true, inviteStatus: true } }
+          }
+        }
+      }
+    });
+
+    if (!record || record.usedAt !== null || record.expiresAt <= new Date()) {
+      throw new UnauthorizedError('Activation link is invalid or has expired');
+    }
+    const staffRecord = record.user.staff;
+    const pendingStatuses = ['PENDING_ACTIVATION', 'PENDING_INVITATION', 'DELIVERY_UNCERTAIN', 'EMAIL_FAILED'];
+    const isPendingStaff = staffRecord ? pendingStatuses.includes(staffRecord.inviteStatus) : false;
+    if (staffRecord?.inviteStatus === 'INACTIVE' || (!record.user.isActive && !isPendingStaff)) {
+      throw new UnauthorizedError('Staff account is deactivated');
+    }
+
+    const passwordHash = await argon2.hash(newPassword, {
+      type: argon2.argon2id,
+      memoryCost: 19456,
+      timeCost: 2,
+      parallelism: 1
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.staffActivationToken.updateMany({
+        where: { id: record.id, usedAt: null },
+        data: { usedAt: new Date() }
+      });
+      if (claimed.count === 0) {
+        throw new UnauthorizedError('Activation link has already been used');
+      }
+
+      await tx.user.update({
+        where: { id: record.userId },
+        data: { passwordHash, isActive: true }
+      });
+
+      if (record.user.staff) {
+        await tx.staff.update({
+          where: { id: record.user.staff.id },
+          data: { inviteStatus: 'ACTIVE', isActive: true }
+        });
+      }
+
+      await auditService.record(
+        {
+          actorUserId: record.userId,
+          actorRole: record.user.role,
+          action: 'STAFF_ACCOUNT_ACTIVATED',
+          resourceType: 'USER',
+          resourceId: record.userId,
+          outcome: AuditOutcome.ALLOW,
+          requestId,
+          reasonCode: 'ACTIVATION_COMPLETED'
+        },
+        { tx }
+      );
+    });
+
+    return { activated: true, email: record.user.email, role: record.user.role };
   }
 }
 

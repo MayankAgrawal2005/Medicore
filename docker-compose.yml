@@ -115,8 +115,7 @@ services:
       ANALYTICS_SERVICE_URL: http://analytics:8000
       FHIR_BASE_URL: http://fhir-mock:8081/fhir
       SMS_SANDBOX_URL: http://sms-sandbox:8082
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
+      DEFAULT_SMTP_HOST: mailpit
       NODE_EXTRA_CA_CERTS: /etc/ssl/certs/supabase-ca.crt
     volumes:
       - ./certs/prod-ca-2021.crt:/etc/ssl/certs/supabase-ca.crt:ro
@@ -152,8 +151,7 @@ services:
       REDIS_URL: redis://redis-local:6379
       FHIR_BASE_URL: http://fhir-mock:8081/fhir
       SMS_SANDBOX_URL: http://sms-sandbox:8082
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
+      DEFAULT_SMTP_HOST: mailpit
       NODE_EXTRA_CA_CERTS: /etc/ssl/certs/supabase-ca.crt
     volumes:
       - ./certs/prod-ca-2021.crt:/etc/ssl/certs/supabase-ca.crt:ro

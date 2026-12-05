@@ -209,7 +209,8 @@ export function ReceptionistSchedulesView() {
 
 export function ReceptionistAppointmentsView() {
   const qc = useQueryClient();
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<{ id: string; startAt: string; endAt: string } | null>(null);
   const { data, isLoading } = useQuery({
     queryKey: ['rec', 'appointments-full'],
     queryFn: () =>
@@ -217,37 +218,106 @@ export function ReceptionistAppointmentsView() {
         items: Array<{
           id: string;
           startAt: string;
+          endAt: string;
           status: string;
           reason: string;
           patient: { mrn: string; firstName: string; lastName: string };
-          provider: { staff: { firstName: string; lastName: string } };
+          provider: { timezone: string; staff: { firstName: string; lastName: string } };
         }>;
       }>('/appointments?limit=50')
   });
 
   const actionMut = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'check-in' | 'no-show' | 'cancel' }) =>
+    mutationFn: ({ id, action }: { id: string; action: 'confirm' | 'check-in' | 'no-show' | 'cancel' }) =>
       apiFetch(`/appointments/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) }),
-    onSuccess: () => {
-      setFeedback('Appointment status updated.');
+    onSuccess: (_res, vars) => {
+      const label =
+        vars.action === 'confirm'
+          ? 'Appointment confirmed.'
+          : vars.action === 'check-in'
+          ? 'Patient checked in. Consultation and care access prepared.'
+          : vars.action === 'no-show'
+          ? 'Appointment marked as No Show.'
+          : 'Appointment cancelled.';
+      setFeedback({ type: 'ok', text: label });
       void qc.invalidateQueries({ queryKey: ['rec'] });
     },
-    onError: (e) => setFeedback(e instanceof ApiError ? e.message : 'Action failed')
+    onError: (e) => setFeedback({ type: 'err', text: e instanceof ApiError ? e.message : 'Action failed' })
+  });
+
+  const rescheduleMut = useMutation({
+    mutationFn: (payload: { id: string; startAt: string; endAt: string }) =>
+      apiFetch(`/appointments/${payload.id}/reschedule`, {
+        method: 'POST',
+        body: JSON.stringify({
+          startAt: new Date(payload.startAt).toISOString(),
+          endAt: new Date(payload.endAt).toISOString()
+        })
+      }),
+    onSuccess: () => {
+      setRescheduleTarget(null);
+      setFeedback({ type: 'ok', text: 'Appointment rescheduled successfully.' });
+      void qc.invalidateQueries({ queryKey: ['rec'] });
+    },
+    onError: (e) => setFeedback({ type: 'err', text: e instanceof ApiError ? e.message : 'Reschedule failed' })
   });
 
   if (isLoading) return <LoadingSkeleton rows={4} />;
 
   return (
     <div>
-      <PageHeader title="Appointment Desk" subtitle="Check in patients, mark no-shows, or cancel bookings." />
-      {feedback && <p className="mb-4 rounded-lg bg-slate-100 p-3 text-sm">{feedback}</p>}
+      <PageHeader title="Appointment Desk" subtitle="Confirm bookings, check in arriving patients, reschedule, or mark no-shows." />
+      {feedback && (
+        <p className={`mb-4 rounded-xl border p-3 text-sm ${feedback.type === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+          {feedback.text}
+        </p>
+      )}
+
+      {rescheduleTarget && (
+        <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">New Start Time</label>
+            <input
+              type="datetime-local"
+              value={rescheduleTarget.startAt}
+              onChange={(e) => setRescheduleTarget({ ...rescheduleTarget, startAt: e.target.value })}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">New End Time</label>
+            <input
+              type="datetime-local"
+              value={rescheduleTarget.endAt}
+              onChange={(e) => setRescheduleTarget({ ...rescheduleTarget, endAt: e.target.value })}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={rescheduleMut.isPending}
+            onClick={() => rescheduleMut.mutate(rescheduleTarget)}
+            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {rescheduleMut.isPending ? 'Saving...' : 'Save Reschedule'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setRescheduleTarget(null)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
               <th className="px-4 py-3">Patient</th>
               <th className="px-4 py-3">Doctor</th>
-              <th className="px-4 py-3">Start (UTC)</th>
+              <th className="px-4 py-3">Appointment Time (IST)</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Actions</th>
             </tr>
@@ -257,16 +327,68 @@ export function ReceptionistAppointmentsView() {
               <tr key={a.id}>
                 <td className="px-4 py-3">{a.patient.firstName} {a.patient.lastName} ({a.patient.mrn})</td>
                 <td className="px-4 py-3">Dr. {a.provider.staff.firstName} {a.provider.staff.lastName}</td>
-                <td className="px-4 py-3">{a.startAt.slice(0, 16).replace('T', ' ')}</td>
+                <td className="px-4 py-3">
+                  {new Date(a.startAt).toLocaleString('en-IN', {
+                    timeZone: a.provider.timezone || 'Asia/Kolkata',
+                    dateStyle: 'medium',
+                    timeStyle: 'short'
+                  })}
+                </td>
                 <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
-                <td className="px-4 py-3 space-x-2">
-                  {(a.status === 'SCHEDULED' || a.status === 'CONFIRMED') && (
-                    <>
-                      <button type="button" onClick={() => actionMut.mutate({ id: a.id, action: 'check-in' })} className="rounded bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white">Check In</button>
-                      <button type="button" onClick={() => actionMut.mutate({ id: a.id, action: 'no-show' })} className="rounded border border-amber-300 px-2.5 py-1 text-xs text-amber-800">No Show</button>
-                      <button type="button" onClick={() => actionMut.mutate({ id: a.id, action: 'cancel' })} className="rounded border border-rose-300 px-2.5 py-1 text-xs text-rose-700">Cancel</button>
-                    </>
-                  )}
+                <td className="px-4 py-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {a.status === 'SCHEDULED' && (
+                      <button
+                        type="button"
+                        disabled={actionMut.isPending}
+                        onClick={() => actionMut.mutate({ id: a.id, action: 'confirm' })}
+                        className="rounded bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        Confirm
+                      </button>
+                    )}
+                    {(a.status === 'SCHEDULED' || a.status === 'CONFIRMED') && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={actionMut.isPending}
+                          onClick={() => actionMut.mutate({ id: a.id, action: 'check-in' })}
+                          className="rounded bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                        >
+                          Check In
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRescheduleTarget({
+                              id: a.id,
+                              startAt: new Date(a.startAt).toISOString().slice(0, 16),
+                              endAt: new Date(a.endAt).toISOString().slice(0, 16)
+                            })
+                          }
+                          className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Reschedule
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionMut.isPending}
+                          onClick={() => actionMut.mutate({ id: a.id, action: 'no-show' })}
+                          className="rounded border border-amber-300 px-2.5 py-1 text-xs text-amber-800 hover:bg-amber-50 disabled:opacity-50"
+                        >
+                          No Show
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionMut.isPending}
+                          onClick={() => actionMut.mutate({ id: a.id, action: 'cancel' })}
+                          className="rounded border border-rose-300 px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}

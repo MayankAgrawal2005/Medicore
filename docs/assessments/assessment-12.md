@@ -1,0 +1,16 @@
+# Assessment 12 — Comprehensive Privacy and Workflow Testing
+
+> **Disclaimer:** MediCore – Educational Healthcare Simulation Platform. All patient records, clinical information and transactions are synthetic or simulated. Not intended for real-world clinical use.
+
+## Requirement-to-Test Traceability
+| Domain | Covered Scenarios | Test File |
+|---|---|---|
+| Appointment & Concurrency | Overlapping bookings, concurrent `23P01`/`40P01` conflicts, back-to-back slots, different doctors same slot, timezones, invalid ranges, cancellation release, failed reschedule preservation, waitlist duplicates/offer/accept/expiry | `tests/db/assessment03.db.test.ts`, `tests/workflow/assessment07.workflow.test.ts`, `tests/workflow/assessment12.privacy_workflow.test.ts` |
+| Auth & Authorization | Missing/expired tokens, refresh rotation & reuse detection, concurrent refresh, session revocation, inactive users, role escalation rejection, 7-role RBAC boundaries, IDOR/cross-patient denial, admin clinical denial | `tests/security/assessment04.security.test.ts`, `tests/api/assessment02.api.test.ts` |
+| Consent & Clinical Privacy | Granted/missing/revoked/expired/out-of-scope consent, unauthorized consent changes, mid-workflow revocation, consent-gated FHIR export, CareAssignment enforcement | `tests/security/assessment04.security.test.ts`, `tests/integrations/assessment06_08.integrations.test.ts`, `tests/e2e/medicore.e2e.spec.ts` |
+| Prescription Lifecycle | Missing items, invalid quantities, nurse/patient creation denial, unassigned doctor issue denial, draft hiding from patient, post-issue immutability (`409`), oversized array rejection | `tests/workflow/assessment12.privacy_workflow.test.ts` |
+| Laboratory Lifecycle | Invalid status transitions, unpublished result hiding from patient, verify-before-publish enforcement, published result immutability (`409`), composite FK protection | `tests/db/assessment03.db.test.ts`, `tests/workflow/assessment12.privacy_workflow.test.ts` |
+| Billing & Idempotency | Server-side total calculation, partial simulated payments, overpayment rejection (`409`), idempotency replay & payload mismatch (`409`), cross-patient invoice isolation | `tests/api/assessment02.api.test.ts`, `tests/workflow/assessment12.privacy_workflow.test.ts` |
+| Auditing | Allow/deny/consent/admin audit generation, audit-write failure fail-closed blocking, zero credential/clinical payload leakage, audit log immutability | `tests/security/assessment04.security.test.ts`, `tests/workflow/assessment12.privacy_workflow.test.ts` |
+| Analytics & Interoperability | FastAPI `HOSPITAL_ADMIN` access, patient `403`, `503` outage isolation, deterministic Python calculations, FHIR R4 `Patient`/`Appointment`/`Encounter`/`Observation`, Mailpit SMTP, SMS sandbox, Redis outage outbox recovery, HMAC webhooks + replay protection | `apps/analytics/tests/test_processing_and_analytics.py`, `tests/integrations/assessment06_08.integrations.test.ts`, `tests/integrations/assessment08_worker_mailpit.test.ts` |
+| Browser E2E | All 7 role dashboards, patient booking, consent revocation -> doctor access denied, `/admin/analytics`, `/admin/integrations`, patient denied admin routes | `tests/e2e/medicore.e2e.spec.ts` |
