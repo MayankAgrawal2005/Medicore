@@ -47,8 +47,17 @@ function scanText(text, sourceLabel, findings) {
     for (const pattern of SECRET_PATTERNS) {
       pattern.regex.lastIndex = 0;
       if (pattern.regex.test(line)) {
-        // Allow explicit test fixtures using synthetic localhost test DB
-        if (sourceLabel.includes('tests/') && line.includes('medicore_test')) continue;
+        // Allow explicit synthetic test fixtures inside tests/
+        if (
+          sourceLabel.includes('tests/') &&
+          (line.includes('medicore_test') ||
+            line.includes('db.xyz.supabase.co') ||
+            line.includes('127.0.0.1:5432/medicore_prod') ||
+            line.includes('test-access-secret-') ||
+            line.includes('test-refresh-secret-'))
+        ) {
+          continue;
+        }
         findings.push({
           source: sourceLabel,
           line: idx + 1,
