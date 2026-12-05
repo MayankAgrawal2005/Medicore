@@ -78,4 +78,4 @@ jobs:
         run: npm run build
 
       - name: Run Assessment 01-08 automated tests
-        run: npm run test && npm run test:frontend && (cd apps/analytics && pytest tests -v)
+        run: npm run test && npm run test:frontend && (cd apps/analytics && python -m pytest tests -v)
