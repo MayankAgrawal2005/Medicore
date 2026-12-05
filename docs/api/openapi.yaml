@@ -1,0 +1,827 @@
+openapi: 3.0.3
+info:
+  title: MediCore Hospital, Appointment & Patient Care Management API
+  version: 0.4.0
+  description: >
+    MediCore – Educational Healthcare Simulation Platform. All patient records,
+    clinical information and transactions are synthetic or simulated. Not intended
+    for real-world clinical use.
+
+    Cookie-based JWT authentication (`medicore_access`, `medicore_refresh`) with
+    `X-CSRF-Token` header required for state-changing browser/API requests.
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local Development & UAT Express Backend
+tags:
+  - name: Health
+  - name: Auth
+  - name: Patients
+  - name: Organization
+  - name: Appointments
+  - name: Waitlist
+  - name: Encounters
+  - name: Prescriptions
+  - name: Laboratory
+  - name: Billing
+  - name: Consents
+  - name: Audit
+  - name: Notifications
+  - name: Analytics
+  - name: Integrations
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: medicore_access
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: X-Webhook-Signature
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: FORBIDDEN
+            message:
+              type: string
+              example: Access denied
+            requestId:
+              type: string
+              format: uuid
+    PaginationMeta:
+      type: object
+      properties:
+        page: { type: integer, example: 1 }
+        limit: { type: integer, example: 20 }
+        total: { type: integer, example: 12 }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, example: patient.001@patient.example }
+        password: { type: string, minLength: 8, example: "<SEED_DEFAULT_PASSWORD>" }
+    RegisterRequest:
+      type: object
+      required: [email, password, firstName, lastName, dateOfBirth, gender]
+      properties:
+        email: { type: string, format: email, example: new.synthetic@patient.example }
+        password: { type: string, minLength: 10 }
+        firstName: { type: string, example: Synthetic }
+        lastName: { type: string, example: Patient }
+        dateOfBirth: { type: string, format: date, example: "1995-04-12" }
+        gender: { type: string, enum: [MALE, FEMALE, OTHER] }
+        phone: { type: string, example: "9000012345" }
+    CreateAppointmentRequest:
+      type: object
+      required: [providerId, startAt, endAt, reason]
+      properties:
+        patientId: { type: string, format: uuid }
+        providerId: { type: string, format: uuid }
+        startAt: { type: string, format: date-time, example: "2027-06-10T04:30:00.000Z" }
+        endAt: { type: string, format: date-time, example: "2027-06-10T05:00:00.000Z" }
+        reason: { type: string, example: Routine synthetic checkup }
+    CreatePrescriptionRequest:
+      type: object
+      required: [encounterId, items]
+      properties:
+        encounterId: { type: string, format: uuid }
+        notes: { type: string }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [medicationName, dosage, frequency, durationDays]
+            properties:
+              medicationName: { type: string, example: Synthetic Tablet A }
+              dosage: { type: string, example: 500mg }
+              route: { type: string, example: ORAL }
+              frequency: { type: string, example: BID }
+              durationDays: { type: integer, minimum: 1, maximum: 365 }
+              quantity: { type: integer, minimum: 1, maximum: 1000 }
+    CreateInvoiceRequest:
+      type: object
+      required: [patientId, items]
+      properties:
+        patientId: { type: string, format: uuid }
+        currency: { type: string, enum: [INR, USD], default: INR }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [description, quantity, unitPriceCents]
+            properties:
+              description: { type: string, example: Outpatient Consultation (Synthetic) }
+              quantity: { type: integer, minimum: 1 }
+              unitPriceCents: { type: integer, minimum: 1, example: 50000 }
+    SimulatedPaymentRequest:
+      type: object
+      required: [amountCents, method]
+      properties:
+        amountCents: { type: integer, minimum: 1, example: 50000 }
+        method: { type: string, enum: [SIMULATED_CARD, SIMULATED_CASH, SIMULATED_UPI] }
+    FhirExportRequest:
+      type: object
+      required: [resourceType, resourceId]
+      properties:
+        resourceType: { type: string, enum: [Patient, Appointment, Encounter, Observation] }
+        resourceId: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: Validation or malformed request error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Unauthorized:
+      description: Missing or invalid authentication cookie/JWT
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Forbidden:
+      description: Insufficient role, missing care assignment, or missing/revoked consent
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Conflict:
+      description: Overlap conflict, invalid workflow state transition, or idempotency conflict
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    ServiceUnavailable:
+      description: Upstream analytics or integration service unavailable
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness & PostgreSQL connectivity probe
+      responses:
+        "200": { description: Service and database healthy }
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness probe
+      responses:
+        "200": { description: Service ready }
+
+  /auth/csrf:
+    get:
+      tags: [Auth]
+      summary: Issue double-submit CSRF cookie & token
+      responses:
+        "200": { description: CSRF token issued }
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a synthetic PATIENT account
+      security: [{ csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201": { description: Synthetic patient registered }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate and set HttpOnly access/refresh cookies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200": { description: Authenticated user profile returned }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh token with reuse detection
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200": { description: Session rotated }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current refresh session & clear cookies
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200": { description: Logged out }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated user context
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Current user returned }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /patients:
+    get:
+      tags: [Patients]
+      summary: List synthetic patients (scoped by role)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200": { description: Paginated patients }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Patients]
+      summary: Register patient (RECEPTIONIST / HOSPITAL_ADMIN)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Patient created }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /patients/{id}:
+    get:
+      tags: [Patients]
+      summary: Get patient demographics (ownership or care relationship enforced)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Patient record }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /patients/{id}/clinical-summary:
+    get:
+      tags: [Patients]
+      summary: Get patient clinical summary (requires active CareAssignment + Consent; HOSPITAL_ADMIN denied)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Clinical summary released and audited }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /departments:
+    get:
+      tags: [Organization]
+      summary: List hospital departments
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Department list }
+    post:
+      tags: [Organization]
+      summary: Create department (HOSPITAL_ADMIN)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Department created }
+  /staff:
+    get:
+      tags: [Organization]
+      summary: List staff (HOSPITAL_ADMIN)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Staff list }
+    post:
+      tags: [Organization]
+      summary: Create staff account (HOSPITAL_ADMIN)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Staff created }
+  /providers:
+    get:
+      tags: [Organization]
+      summary: List healthcare providers
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Provider list }
+  /providers/{id}/availability:
+    put:
+      tags: [Organization]
+      summary: Configure weekly provider availability windows
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Availability updated }
+  /providers/{id}/slots:
+    get:
+      tags: [Organization]
+      summary: Compute bookable appointment slots in requested timezone (default Asia/Kolkata)
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+        - { name: timezone, in: query, schema: { type: string, default: Asia/Kolkata } }
+      responses:
+        "200": { description: Available slots }
+  /care-assignments:
+    post:
+      tags: [Organization]
+      summary: Assign doctor/nurse to patient (HOSPITAL_ADMIN / RECEPTIONIST)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Care assignment created }
+
+  /appointments:
+    get:
+      tags: [Appointments]
+      summary: List appointments (role-scoped)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Appointment list }
+    post:
+      tags: [Appointments]
+      summary: Book appointment (enforces availability + PostgreSQL btree_gist overlap exclusion)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAppointmentRequest" }
+      responses:
+        "201": { description: Appointment scheduled }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /appointments/{id}/reschedule:
+    post:
+      tags: [Appointments]
+      summary: Reschedule appointment atomically (preserves original on conflict)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Appointment rescheduled }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /appointments/{id}/cancel:
+    post:
+      tags: [Appointments]
+      summary: Cancel appointment and release provider slot
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Appointment cancelled }
+  /appointments/{id}/check-in:
+    post:
+      tags: [Appointments]
+      summary: Check in patient (RECEPTIONIST / HOSPITAL_ADMIN)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Checked in }
+  /appointments/{id}/no-show:
+    post:
+      tags: [Appointments]
+      summary: Mark appointment as NO_SHOW
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Marked NO_SHOW }
+
+  /waitlist:
+    get:
+      tags: [Waitlist]
+      summary: List waitlist entries
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Waitlist entries }
+    post:
+      tags: [Waitlist]
+      summary: Join waitlist (duplicate active entry prevented)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Waitlist entry created }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /waitlist/{id}/offer:
+    post:
+      tags: [Waitlist]
+      summary: Offer slot to waitlisted patient (RECEPTIONIST)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Slot offered }
+  /waitlist/{id}/accept:
+    post:
+      tags: [Waitlist]
+      summary: Accept waitlist offer and book appointment atomically
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Offer accepted }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /encounters:
+    get:
+      tags: [Encounters]
+      summary: List encounters (scoped by role & care relationship)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Encounter list }
+    post:
+      tags: [Encounters]
+      summary: Open encounter from checked-in appointment (DOCTOR)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Encounter opened }
+  /encounters/{id}/start:
+    post:
+      tags: [Encounters]
+      summary: Transition encounter to IN_PROGRESS
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Encounter started }
+  /encounters/{id}/complete:
+    post:
+      tags: [Encounters]
+      summary: Complete encounter and linked appointment
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Encounter completed }
+  /encounters/{id}/vitals:
+    post:
+      tags: [Encounters]
+      summary: Record vital signs (NURSE / DOCTOR)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201": { description: Vitals recorded }
+  /encounters/{id}/diagnoses:
+    post:
+      tags: [Encounters]
+      summary: Record synthetic diagnosis (DOCTOR)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201": { description: Diagnosis recorded }
+
+  /prescriptions:
+    get:
+      tags: [Prescriptions]
+      summary: List prescriptions (patients see ISSUED only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Prescription list }
+    post:
+      tags: [Prescriptions]
+      summary: Create draft prescription (assigned DOCTOR only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePrescriptionRequest" }
+      responses:
+        "201": { description: Draft prescription created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /prescriptions/{id}:
+    patch:
+      tags: [Prescriptions]
+      summary: Edit DRAFT prescription (rejected with 409 after issuance)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Draft updated }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /prescriptions/{id}/issue:
+    post:
+      tags: [Prescriptions]
+      summary: Issue draft prescription (immutable afterwards)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Prescription issued }
+
+  /lab-tests:
+    get:
+      tags: [Laboratory]
+      summary: List synthetic laboratory test catalog
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Lab test catalog }
+  /lab-orders:
+    get:
+      tags: [Laboratory]
+      summary: List lab orders (unpublished results hidden from PATIENT)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Lab orders }
+    post:
+      tags: [Laboratory]
+      summary: Create lab order (DOCTOR)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Lab order created }
+  /lab-orders/{id}:
+    get:
+      tags: [Laboratory]
+      summary: Get lab order & published results
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Lab order detail }
+  /lab-orders/{id}/collect:
+    post:
+      tags: [Laboratory]
+      summary: Mark sample collected (LAB_TECHNICIAN / NURSE)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Sample collected }
+  /lab-orders/{id}/start-processing:
+    post:
+      tags: [Laboratory]
+      summary: Start lab processing (LAB_TECHNICIAN)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Processing started }
+  /lab-orders/{id}/results:
+    post:
+      tags: [Laboratory]
+      summary: Enter synthetic lab result (requires PROCESSING status)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201": { description: Result entered }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /lab-orders/{id}/results/{resultId}:
+    patch:
+      tags: [Laboratory]
+      summary: Update unpublished lab result (409 after publish)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: resultId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Result updated }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /lab-orders/{id}/verify:
+    post:
+      tags: [Laboratory]
+      summary: Verify lab results prior to publication
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Results verified }
+  /lab-orders/{id}/publish:
+    post:
+      tags: [Laboratory]
+      summary: Publish verified lab results to patient & clinician
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Results published }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /invoices:
+    get:
+      tags: [Billing]
+      summary: List simulated invoices (PATIENT sees own only; BILLING_OFFICER sees all)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Invoice list }
+    post:
+      tags: [Billing]
+      summary: Create simulated invoice with server-computed totals
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInvoiceRequest" }
+      responses:
+        "201": { description: Invoice created }
+  /invoices/{id}:
+    get:
+      tags: [Billing]
+      summary: Get simulated invoice detail
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Invoice detail }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /invoices/{id}/issue:
+    post:
+      tags: [Billing]
+      summary: Issue draft invoice
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Invoice issued }
+  /invoices/{id}/payments:
+    post:
+      tags: [Billing]
+      summary: Record simulated payment (idempotent, overpayment rejected with 409)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SimulatedPaymentRequest" }
+      responses:
+        "201": { description: Simulated payment recorded }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /consents:
+    get:
+      tags: [Consents]
+      summary: List patient consents
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Consents list }
+    post:
+      tags: [Consents]
+      summary: Grant consent (PATIENT only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201": { description: Consent granted }
+  /consents/{id}/revoke:
+    post:
+      tags: [Consents]
+      summary: Revoke consent immediately (PATIENT only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Consent revoked }
+
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: Query append-only security audit logs (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Audit logs }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List current user's in-app notifications
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Notifications }
+  /notifications/{id}/read:
+    post:
+      tags: [Notifications]
+      summary: Mark notification read
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Marked read }
+
+  /analytics/appointment-utilization:
+    get:
+      tags: [Analytics]
+      summary: Appointment capacity utilization via FastAPI (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Utilization metrics }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /analytics/wait-times:
+    get:
+      tags: [Analytics]
+      summary: Mean & median check-in wait times via FastAPI (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Wait-time metrics }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /analytics/lab-turnaround:
+    get:
+      tags: [Analytics]
+      summary: Lab turnaround metrics via FastAPI (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Lab turnaround metrics }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /analytics/population-summary:
+    get:
+      tags: [Analytics]
+      summary: Aggregated synthetic population summary via FastAPI (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Population summary }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /integrations/fhir/export:
+    post:
+      tags: [Integrations]
+      summary: Queue consent-gated FHIR R4 export (Patient, Appointment, Encounter, Observation)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FhirExportRequest" }
+      responses:
+        "202": { description: Export queued via OutboxEvent }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /integrations/events:
+    get:
+      tags: [Integrations]
+      summary: List integration events (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Integration events }
+  /integrations/events/{id}/retry:
+    post:
+      tags: [Integrations]
+      summary: Retry failed/blocked integration event (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Retry queued }
+  /integrations/worker-stats:
+    get:
+      tags: [Integrations]
+      summary: Outbox queue & worker summary (HOSPITAL_ADMIN only)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Worker stats }
+  /integrations/webhooks/delivery:
+    post:
+      tags: [Integrations]
+      summary: Receive HMAC-SHA256 signed sandbox delivery webhook (replay protected)
+      security: [{ webhookSignature: [] }]
+      responses:
+        "200": { description: Webhook processed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
