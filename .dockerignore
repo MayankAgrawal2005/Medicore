@@ -1,0 +1,49 @@
+# Git and documentation
+.git
+.gitignore
+*.md
+docs/
+evidence/
+
+# Environment and secrets
+.env
+.env.*
+**/.env
+**/.env.*
+certs/
+secrets/
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+
+# Backups and local data
+backups/
+*.dump
+*.backup
+*.log
+tmp/
+temp/
+
+# Dependencies and build artifacts
+node_modules/
+**/node_modules/
+.venv/
+venv/
+.next/
+**/.next/
+dist/
+**/dist/
+build/
+out/
+coverage/
+playwright-report/
+test-results/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Private handbook
+*.docx

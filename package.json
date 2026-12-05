@@ -1,0 +1,35 @@
+{
+  "name": "medicore",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MediCore – Educational Healthcare Simulation Platform",
+  "workspaces": [
+    "apps/frontend",
+    "apps/backend",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:frontend": "npm --workspace=@medicore/frontend run dev",
+    "dev:backend": "npm --workspace=@medicore/backend run dev",
+    "build": "npm --workspace=@medicore/shared run build && npm --workspace=@medicore/backend run build && npm --workspace=@medicore/frontend run build",
+    "lint": "npm --workspace=@medicore/backend run lint && npm --workspace=@medicore/frontend run lint",
+    "typecheck": "npm --workspace=@medicore/shared run typecheck && npm --workspace=@medicore/backend run typecheck && npm --workspace=@medicore/frontend run typecheck",
+    "test": "npm --workspace=@medicore/backend run test",
+    "test:db": "npm --workspace=@medicore/backend run test:db",
+    "test:backend": "npm --workspace=@medicore/backend run test:backend",
+    "test:coverage": "npm --workspace=@medicore/backend run test:coverage",
+    "db:generate": "npm --workspace=@medicore/backend run db:generate",
+    "db:migrate:dev": "npm --workspace=@medicore/backend run db:migrate:dev",
+    "db:migrate:deploy": "npm --workspace=@medicore/backend run db:migrate:deploy",
+    "db:seed": "npm --workspace=@medicore/backend run db:seed",
+    "security:scan": "node scripts/secret-scan.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

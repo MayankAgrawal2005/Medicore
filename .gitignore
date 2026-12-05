@@ -1,0 +1,61 @@
+# Environment files
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Safe environment templates
+!.env.example
+!**/.env.example
+
+# Credentials and certificates
+certs/
+secrets/
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+
+# Database backups
+backups/
+*.dump
+*.backup
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+
+# Build artifacts
+.next/
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Python artifacts
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Generated test artifacts
+coverage/
+playwright-report/
+test-results/
+
+# Logs and temporary files
+*.log
+tmp/
+temp/
+
+# Operating system and IDE
+.DS_Store
+Thumbs.db
+.idea/
+
+# Private project reference document
+Medicore.docx
+Medicore (1).docx
+*.docx
