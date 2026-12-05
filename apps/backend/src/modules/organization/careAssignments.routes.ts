@@ -24,6 +24,20 @@ const idParam = z.object({ id: z.string().uuid() });
 
 export const careAssignmentsRouter = Router();
 
+careAssignmentsRouter.get(
+  '/options',
+  requireAuth,
+  requireRoles([UserRole.HOSPITAL_ADMIN, UserRole.RECEPTIONIST]),
+  async (_req, res, next) => {
+    try {
+      const options = await organizationService.getCareAssignmentOptions();
+      sendSuccess(res, options);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 careAssignmentsRouter.get('/', requireAuth, async (req, res, next) => {
   try {
     const { page, limit } = listQuery.parse(req.query);

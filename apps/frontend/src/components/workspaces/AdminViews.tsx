@@ -70,44 +70,190 @@ export function AdminDepartmentsView() {
   const qc = useQueryClient();
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [description, setDescription] = useState('');
+  const [timezone, setTimezone] = useState('Asia/Kolkata');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editTz, setEditTz] = useState('Asia/Kolkata');
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['admin', 'depts-list'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string; code: string; name: string; timezone: string; isActive: boolean }> }>('/departments?limit=50')
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          code: string;
+          name: string;
+          description?: string | null;
+          timezone: string;
+          isActive: boolean;
+        }>;
+      }>('/departments?limit=50')
   });
 
   const createMut = useMutation({
-    mutationFn: () => apiFetch('/departments', { method: 'POST', body: JSON.stringify({ code, name, timezone: 'Asia/Kolkata' }) }),
+    mutationFn: () =>
+      apiFetch('/departments', {
+        method: 'POST',
+        body: JSON.stringify({ code, name, description: description || undefined, timezone })
+      }),
     onSuccess: () => {
       setCode('');
       setName('');
-      setMsg('Department created.');
+      setDescription('');
+      setMsg({ type: 'ok', text: 'Department created successfully.' });
       void qc.invalidateQueries({ queryKey: ['admin'] });
     },
-    onError: (e) => setMsg(e instanceof ApiError ? e.message : 'Failed')
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to create department.' })
+  });
+
+  const updateMut = useMutation({
+    mutationFn: (payload: { id: string; name?: string; description?: string; timezone?: string; isActive?: boolean }) =>
+      apiFetch(`/departments/${payload.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: payload.name,
+          description: payload.description,
+          timezone: payload.timezone,
+          isActive: payload.isActive
+        })
+      }),
+    onSuccess: () => {
+      setEditingId(null);
+      setMsg({ type: 'ok', text: 'Department updated successfully.' });
+      void qc.invalidateQueries({ queryKey: ['admin'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to update department.' })
   });
 
   if (isLoading) return <LoadingSkeleton rows={3} />;
   return (
-    <div>
-      <PageHeader title="Departments" />
-      {msg && <p className="mb-4 rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
-      <div className="mb-6 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-4">
-        <input placeholder="Code (e.g. ORTH)" value={code} onChange={(e) => setCode(e.target.value)} className="rounded border border-slate-300 px-3 py-2 text-sm" />
-        <input placeholder="Department Name" value={name} onChange={(e) => setName(e.target.value)} className="flex-1 rounded border border-slate-300 px-3 py-2 text-sm" />
-        <button type="button" onClick={() => createMut.mutate()} className="rounded bg-teal-700 px-4 py-2 text-sm font-semibold text-white">
-          Add Department
+    <div className="space-y-6">
+      <PageHeader title="Departments" subtitle="Manage hospital departments and scheduling timezones." />
+      {msg && (
+        <div
+          role={msg.type === 'err' ? 'alert' : 'status'}
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            msg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          createMut.mutate();
+        }}
+        className="mc-card grid gap-3 p-5 sm:grid-cols-12"
+      >
+        <input
+          required
+          placeholder="Code (e.g. ORTH)"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-2"
+        />
+        <input
+          required
+          placeholder="Department Name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-3"
+        />
+        <input
+          placeholder="Description (optional)"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-3"
+        />
+        <input
+          placeholder="Timezone"
+          value={timezone}
+          onChange={(e) => setTimezone(e.target.value)}
+          className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-2"
+        />
+        <button type="submit" disabled={createMut.isPending} className="mc-btn-primary h-10 px-4 text-sm sm:col-span-2">
+          {createMut.isPending ? 'Adding...' : 'Add Department'}
         </button>
-      </div>
-      <div className="space-y-2">
+      </form>
+
+      <div className="space-y-3">
         {(data?.items ?? []).map((d) => (
-          <div key={d.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
-            <div>
-              <p className="font-semibold">{d.name} ({d.code})</p>
-              <p className="text-xs text-slate-500">Timezone: {d.timezone}</p>
-            </div>
-            <StatusBadge status={d.isActive ? 'ACTIVE' : 'CANCELLED'} />
+          <div key={d.id} className="mc-card p-4">
+            {editingId === d.id ? (
+              <div className="grid gap-3 sm:grid-cols-12 sm:items-center">
+                <input
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-4"
+                />
+                <input
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  placeholder="Description"
+                  className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-4"
+                />
+                <input
+                  value={editTz}
+                  onChange={(e) => setEditTz(e.target.value)}
+                  className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-2"
+                />
+                <div className="flex gap-2 sm:col-span-2 sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => updateMut.mutate({ id: d.id, name: editName, description: editDesc, timezone: editTz })}
+                    className="rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingId(null)}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#64748B]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="font-heading font-semibold text-[#0F172A]">
+                    {d.name} <span className="font-mono text-xs text-[#64748B]">({d.code})</span>
+                  </p>
+                  {d.description && <p className="mt-0.5 text-xs text-[#64748B]">{d.description}</p>}
+                  <p className="mt-0.5 text-xs text-[#64748B]">Timezone: {d.timezone}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={d.isActive ? 'ACTIVE' : 'CANCELLED'} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(d.id);
+                      setEditName(d.name);
+                      setEditDesc(d.description ?? '');
+                      setEditTz(d.timezone);
+                    }}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-slate-50"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateMut.mutate({ id: d.id, isActive: !d.isActive })}
+                    className="rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#64748B] hover:bg-slate-50"
+                  >
+                    {d.isActive ? 'Deactivate' : 'Activate'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -115,62 +261,383 @@ export function AdminDepartmentsView() {
   );
 }
 
+const STAFF_ROLES = ['DOCTOR', 'NURSE', 'RECEPTIONIST', 'LAB_TECHNICIAN', 'BILLING_OFFICER', 'HOSPITAL_ADMIN'] as const;
+
 export function AdminStaffView() {
   const qc = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [deptFilter, setDeptFilter] = useState('');
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Create form state
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [employeeCode, setEmployeeCode] = useState('');
+  const [role, setRole] = useState<string>('DOCTOR');
+  const [departmentId, setDepartmentId] = useState('');
+  const [licenseNumber, setLicenseNumber] = useState('');
+  const [specialty, setSpecialty] = useState('');
+  const [consultationMinutes, setConsultationMinutes] = useState('30');
+
+  // Edit staff state
+  const [editingStaff, setEditingStaff] = useState<{
+    id: string;
+    firstName: string;
+    lastName: string;
+    phone: string;
+    departmentId: string;
+    role: string;
+  } | null>(null);
+
+  const depts = useQuery({
+    queryKey: ['admin', 'depts-list'],
+    queryFn: () => apiFetch<{ items: Array<{ id: string; code: string; name: string; isActive: boolean }> }>('/departments?limit=100')
+  });
+
   const { data, isLoading } = useQuery({
-    queryKey: ['admin', 'staff-list'],
-    queryFn: () =>
-      apiFetch<{
+    queryKey: ['admin', 'staff-list', search, roleFilter, deptFilter],
+    queryFn: () => {
+      const params = new URLSearchParams({ limit: '100' });
+      if (search.trim()) params.set('search', search.trim());
+      if (roleFilter) params.set('role', roleFilter);
+      if (deptFilter) params.set('departmentId', deptFilter);
+      return apiFetch<{
         items: Array<{
           id: string;
           employeeCode: string;
           firstName: string;
           lastName: string;
+          phone?: string | null;
+          inviteStatus?: string;
           isActive: boolean;
+          departmentId: string;
           user: { email: string; role: string };
-          department: { name: string };
+          department: { id: string; name: string };
+          provider?: { licenseNumber: string; specialty: string } | null;
         }>;
-      }>('/staff?limit=50')
+      }>(`/staff?${params.toString()}`);
+    }
   });
 
-  const toggleMut = useMutation({
-    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
-      apiFetch(`/staff/${id}`, { method: 'PATCH', body: JSON.stringify({ isActive }) }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['admin'] })
+  const createMut = useMutation({
+    mutationFn: () =>
+      apiFetch<{ emailDelivered?: boolean }>('/staff', {
+        method: 'POST',
+        body: JSON.stringify({
+          firstName,
+          lastName,
+          email,
+          phone: phone || undefined,
+          employeeCode,
+          role,
+          departmentId,
+          ...(role === 'DOCTOR'
+            ? {
+                licenseNumber,
+                specialty,
+                consultationMinutes: Number(consultationMinutes) || 30
+              }
+            : {})
+        })
+      }),
+    onSuccess: (res) => {
+      setShowCreate(false);
+      setFirstName('');
+      setLastName('');
+      setEmail('');
+      setPhone('');
+      setEmployeeCode('');
+      setLicenseNumber('');
+      setSpecialty('');
+      setMsg({
+        type: 'ok',
+        text: res.emailDelivered
+          ? 'Staff account created and activation email sent to inbox.'
+          : 'Staff account created, but activation email delivery failed. Use Resend Invite.'
+      });
+      void qc.invalidateQueries({ queryKey: ['admin'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to create staff.' })
+  });
+
+  const updateMut = useMutation({
+    mutationFn: (payload: {
+      id: string;
+      isActive?: boolean;
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      departmentId?: string;
+      role?: string;
+    }) =>
+      apiFetch(`/staff/${payload.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          isActive: payload.isActive,
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+          phone: payload.phone,
+          departmentId: payload.departmentId,
+          role: payload.role
+        })
+      }),
+    onSuccess: () => {
+      setEditingStaff(null);
+      setMsg({ type: 'ok', text: 'Staff account updated.' });
+      void qc.invalidateQueries({ queryKey: ['admin'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Update failed.' })
+  });
+
+  const resendMut = useMutation({
+    mutationFn: (staffId: string) => apiFetch<{ emailDelivered: boolean }>(`/staff/${staffId}/resend-invite`, { method: 'POST', body: '{}' }),
+    onSuccess: (res) => {
+      setMsg({
+        type: res.emailDelivered ? 'ok' : 'err',
+        text: res.emailDelivered ? 'Activation email resent successfully.' : 'Email delivery failed. Check SMTP/Mailpit configuration.'
+      });
+      void qc.invalidateQueries({ queryKey: ['admin'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to resend invite.' })
   });
 
   if (isLoading) return <LoadingSkeleton rows={4} />;
   return (
-    <div>
-      <PageHeader title="Hospital Staff" />
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+    <div className="space-y-6">
+      <PageHeader
+        title="Hospital Staff"
+        subtitle="Create staff accounts, send activation invitations, and manage roles."
+        action={
+          <button
+            type="button"
+            onClick={() => {
+              if (!departmentId && depts.data?.items[0]) setDepartmentId(depts.data.items[0].id);
+              setShowCreate((v) => !v);
+            }}
+            className="mc-btn-primary px-4 py-2.5 text-sm"
+          >
+            {showCreate ? 'Close Form' : '+ Add Staff'}
+          </button>
+        }
+      />
+
+      {msg && (
+        <div
+          role={msg.type === 'err' ? 'alert' : 'status'}
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            msg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      {showCreate && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            createMut.mutate();
+          }}
+          className="mc-card space-y-4 p-6"
+        >
+          <h2 className="font-heading text-lg font-semibold text-[#0F172A]">Create New Staff Member</h2>
+          <p className="text-xs text-[#64748B]">
+            An account activation link will be emailed so the staff member can set their own password.
+          </p>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label className="block text-xs font-medium text-[#0F172A]">First Name *</label>
+              <input required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#0F172A]">Last Name *</label>
+              <input required value={lastName} onChange={(e) => setLastName(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#0F172A]">Email Address *</label>
+              <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="staff@medicore.example" className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#0F172A]">Employee Code *</label>
+              <input required value={employeeCode} onChange={(e) => setEmployeeCode(e.target.value)} placeholder="EMP-101" className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#0F172A]">Phone</label>
+              <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="9000011111" className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#0F172A]">Staff Role *</label>
+              <select value={role} onChange={(e) => setRole(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm">
+                {STAFF_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r.replace(/_/g, ' ')}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#0F172A]">Department *</label>
+              <select required value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm">
+                <option value="">Select department...</option>
+                {(depts.data?.items ?? []).filter((d) => d.isActive).map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {role === 'DOCTOR' && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-[#0F172A]">Medical License Number *</label>
+                  <input required value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} placeholder="LIC-IND-9001" className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#0F172A]">Specialization *</label>
+                  <input required value={specialty} onChange={(e) => setSpecialty(e.target.value)} placeholder="Cardiology" className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#0F172A]">Consultation Slot (min)</label>
+                  <input type="number" min={10} max={120} value={consultationMinutes} onChange={(e) => setConsultationMinutes(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={() => setShowCreate(false)} className="rounded-xl border border-[#E2E8F0] px-4 py-2 text-sm font-medium text-[#64748B]">
+              Cancel
+            </button>
+            <button type="submit" disabled={createMut.isPending} className="mc-btn-primary px-5 py-2 text-sm">
+              {createMut.isPending ? 'Creating & Inviting...' : 'Create Staff & Send Invite'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {editingStaff && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateMut.mutate(editingStaff);
+          }}
+          className="mc-card space-y-4 border-blue-200 p-6"
+        >
+          <h2 className="font-heading text-base font-semibold text-[#0F172A]">Edit Staff Member</h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <input required value={editingStaff.firstName} onChange={(e) => setEditingStaff({ ...editingStaff, firstName: e.target.value })} placeholder="First Name" className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            <input required value={editingStaff.lastName} onChange={(e) => setEditingStaff({ ...editingStaff, lastName: e.target.value })} placeholder="Last Name" className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            <input value={editingStaff.phone} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} placeholder="Phone" className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+            <select value={editingStaff.departmentId} onChange={(e) => setEditingStaff({ ...editingStaff, departmentId: e.target.value })} className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm">
+              {(depts.data?.items ?? []).map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+            <select value={editingStaff.role} onChange={(e) => setEditingStaff({ ...editingStaff, role: e.target.value })} className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm">
+              {STAFF_ROLES.map((r) => (
+                <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setEditingStaff(null)} className="rounded-xl border border-[#E2E8F0] px-4 py-2 text-xs font-medium text-[#64748B]">Cancel</button>
+            <button type="submit" disabled={updateMut.isPending} className="mc-btn-primary px-4 py-2 text-xs">Save Changes</button>
+          </div>
+        </form>
+      )}
+
+      {/* Search & Filters */}
+      <div className="flex flex-wrap gap-3">
+        <input
+          placeholder="Search name, email, or code..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="h-10 min-w-[220px] flex-1 rounded-xl border border-[#E2E8F0] px-3 text-sm"
+        />
+        <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm">
+          <option value="">All Roles</option>
+          {STAFF_ROLES.map((r) => (
+            <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>
+          ))}
+        </select>
+        <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm">
+          <option value="">All Departments</option>
+          {(depts.data?.items ?? []).map((d) => (
+            <option key={d.id} value={d.id}>{d.name}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="mc-card overflow-x-auto">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+          <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs uppercase text-[#64748B]">
             <tr>
               <th className="px-4 py-3">Code</th>
-              <th className="px-4 py-3">Name</th>
+              <th className="px-4 py-3">Name &amp; Email</th>
               <th className="px-4 py-3">Role</th>
               <th className="px-4 py-3">Department</th>
+              <th className="px-4 py-3">Invite</th>
               <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Action</th>
+              <th className="px-4 py-3">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {(data?.items ?? []).map((s) => (
-              <tr key={s.id}>
+              <tr key={s.id} className="hover:bg-slate-50/70">
                 <td className="px-4 py-3 font-mono text-xs">{s.employeeCode}</td>
-                <td className="px-4 py-3 font-medium">{s.firstName} {s.lastName}</td>
-                <td className="px-4 py-3">{s.user.role}</td>
-                <td className="px-4 py-3">{s.department.name}</td>
+                <td className="px-4 py-3">
+                  <p className="font-medium text-[#0F172A]">{s.firstName} {s.lastName}</p>
+                  <p className="text-xs text-[#64748B]">{s.user.email}</p>
+                </td>
+                <td className="px-4 py-3 text-xs font-medium">{s.user.role.replace(/_/g, ' ')}</td>
+                <td className="px-4 py-3 text-xs">{s.department.name}</td>
+                <td className="px-4 py-3">
+                  <StatusBadge status={s.inviteStatus ?? 'ACTIVE'} />
+                </td>
                 <td className="px-4 py-3"><StatusBadge status={s.isActive ? 'ACTIVE' : 'CANCELLED'} /></td>
                 <td className="px-4 py-3">
-                  <button
-                    type="button"
-                    onClick={() => toggleMut.mutate({ id: s.id, isActive: !s.isActive })}
-                    className="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100"
-                  >
-                    {s.isActive ? 'Deactivate' : 'Activate'}
-                  </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingStaff({
+                          id: s.id,
+                          firstName: s.firstName,
+                          lastName: s.lastName,
+                          phone: s.phone ?? '',
+                          departmentId: s.departmentId,
+                          role: s.user.role
+                        })
+                      }
+                      className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-xs font-medium hover:bg-slate-100"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateMut.mutate({ id: s.id, isActive: !s.isActive })}
+                      className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-xs font-medium hover:bg-slate-100"
+                    >
+                      {s.isActive ? 'Deactivate' : 'Activate'}
+                    </button>
+                    {s.inviteStatus && s.inviteStatus !== 'ACTIVE' && (
+                      <button
+                        type="button"
+                        onClick={() => resendMut.mutate(s.id)}
+                        className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-[#2563EB] hover:bg-blue-100"
+                      >
+                        Resend Invite
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -182,6 +649,21 @@ export function AdminStaffView() {
 }
 
 export function AdminCareAssignmentsView() {
+  const qc = useQueryClient();
+  const [patientId, setPatientId] = useState('');
+  const [staffId, setStaffId] = useState('');
+  const [role, setRole] = useState<'PRIMARY_DOCTOR' | 'CONSULTING_DOCTOR' | 'ASSIGNED_NURSE'>('PRIMARY_DOCTOR');
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const options = useQuery({
+    queryKey: ['admin', 'care-options'],
+    queryFn: () =>
+      apiFetch<{
+        patients: Array<{ id: string; mrn: string; firstName: string; lastName: string }>;
+        staff: Array<{ id: string; employeeCode: string; firstName: string; lastName: string; user: { role: string }; department: { name: string } }>;
+      }>('/care-assignments/options')
+  });
+
   const { data, isLoading } = useQuery({
     queryKey: ['admin', 'care-assignments'],
     queryFn: () =>
@@ -196,18 +678,102 @@ export function AdminCareAssignmentsView() {
       }>('/care-assignments?limit=50')
   });
 
+  const createMut = useMutation({
+    mutationFn: () =>
+      apiFetch('/care-assignments', {
+        method: 'POST',
+        body: JSON.stringify({ patientId, staffId, role })
+      }),
+    onSuccess: () => {
+      setMsg({ type: 'ok', text: 'Care assignment created.' });
+      void qc.invalidateQueries({ queryKey: ['admin', 'care-assignments'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to create assignment.' })
+  });
+
+  const endMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/care-assignments/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: false })
+      }),
+    onSuccess: () => {
+      setMsg({ type: 'ok', text: 'Care assignment ended.' });
+      void qc.invalidateQueries({ queryKey: ['admin', 'care-assignments'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to update assignment.' })
+  });
+
   if (isLoading) return <LoadingSkeleton rows={3} />;
   return (
-    <div>
-      <PageHeader title="Care Assignments" />
-      <div className="space-y-2">
+    <div className="space-y-6">
+      <PageHeader title="Care Assignments" subtitle="Assign eligible doctors and nurses to registered patients." />
+      {msg && (
+        <div
+          role={msg.type === 'err' ? 'alert' : 'status'}
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            msg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          createMut.mutate();
+        }}
+        className="mc-card grid gap-3 p-5 sm:grid-cols-12"
+      >
+        <select required value={patientId} onChange={(e) => setPatientId(e.target.value)} className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-4">
+          <option value="">Select patient...</option>
+          {(options.data?.patients ?? []).map((p) => (
+            <option key={p.id} value={p.id}>{p.firstName} {p.lastName} ({p.mrn})</option>
+          ))}
+        </select>
+        <select required value={staffId} onChange={(e) => setStaffId(e.target.value)} className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-4">
+          <option value="">Select doctor or nurse...</option>
+          {(options.data?.staff ?? []).map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.firstName} {s.lastName} — {s.user.role} ({s.department.name})
+            </option>
+          ))}
+        </select>
+        <select value={role} onChange={(e) => setRole(e.target.value as 'PRIMARY_DOCTOR' | 'CONSULTING_DOCTOR' | 'ASSIGNED_NURSE')} className="h-10 rounded-xl border border-[#E2E8F0] px-3 text-sm sm:col-span-2">
+          <option value="PRIMARY_DOCTOR">Primary Doctor</option>
+          <option value="CONSULTING_DOCTOR">Consulting Doctor</option>
+          <option value="ASSIGNED_NURSE">Assigned Nurse</option>
+        </select>
+        <button type="submit" disabled={createMut.isPending} className="mc-btn-primary h-10 px-4 text-sm sm:col-span-2">
+          Assign
+        </button>
+      </form>
+
+      <div className="space-y-2.5">
         {(data?.items ?? []).map((ca) => (
-          <div key={ca.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
+          <div key={ca.id} className="mc-card flex flex-wrap items-center justify-between gap-4 p-4">
             <div>
-              <p className="font-medium">{ca.staff.firstName} {ca.staff.lastName} → {ca.patient.firstName} {ca.patient.lastName} ({ca.patient.mrn})</p>
-              <p className="text-xs text-slate-500">{ca.role}</p>
+              <p className="font-medium text-[#0F172A]">
+                {ca.staff.firstName} {ca.staff.lastName} → {ca.patient.firstName} {ca.patient.lastName}{' '}
+                <span className="font-mono text-xs text-[#64748B]">({ca.patient.mrn})</span>
+              </p>
+              <p className="text-xs text-[#64748B]">{ca.role.replace(/_/g, ' ')}</p>
             </div>
-            <StatusBadge status={ca.isActive ? 'ACTIVE' : 'CANCELLED'} />
+            <div className="flex items-center gap-2">
+              <StatusBadge status={ca.isActive ? 'ACTIVE' : 'CANCELLED'} />
+              {ca.isActive && (
+                <button
+                  type="button"
+                  onClick={() => endMut.mutate(ca.id)}
+                  className="rounded-xl border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#64748B] hover:border-rose-200 hover:text-[#DC2626]"
+                >
+                  End Assignment
+                </button>
+              )}
+            </div>
           </div>
         ))}
       </div>
@@ -340,7 +906,7 @@ export function AdminAnalyticsView() {
     <div className="space-y-6">
       <PageHeader
         title="Operational Analytics (Educational)"
-        subtitle="Aggregated synthetic operational metrics computed by FastAPI — no clinical diagnoses."
+        subtitle="Aggregated synthetic operational metrics across appointments, wait times, and laboratory turnaround."
       />
 
       <div className="flex flex-wrap items-center gap-3">
@@ -456,7 +1022,7 @@ export function AdminIntegrationsView() {
     <div className="space-y-6">
       <PageHeader
         title="Integrations & Outbox Monitor"
-        subtitle="FHIR R4 mock & sandbox delivery metadata (no clinical payloads exposed)."
+        subtitle="External healthcare exchange and notification delivery status (no clinical payloads exposed)."
       />
       {msg && <p className="rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
 

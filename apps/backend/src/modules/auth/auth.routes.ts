@@ -32,6 +32,13 @@ const loginSchema = z
   })
   .strict();
 
+const activateStaffSchema = z
+  .object({
+    token: z.string().min(32).max(256),
+    password: z.string().min(10).max(128)
+  })
+  .strict();
+
 function setAuthCookies(res: Response, accessToken: string, refreshToken: string): void {
   const env = getEnv();
   const isProd = env.NODE_ENV === 'production';
@@ -146,6 +153,16 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
   try {
     const me = await authService.getMe(req.authUser!.userId);
     sendSuccess(res, { user: me });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/activate-staff', authRateLimiter, async (req, res, next) => {
+  try {
+    const input = activateStaffSchema.parse(req.body);
+    const result = await authService.activateStaffAccount(input.token, input.password, req.requestId);
+    sendSuccess(res, result);
   } catch (err) {
     next(err);
   }

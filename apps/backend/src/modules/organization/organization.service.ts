@@ -6,7 +6,10 @@ import {
   UserRole
 } from '@prisma/client';
 import * as argon2 from 'argon2';
+import crypto from 'node:crypto';
+import nodemailer from 'nodemailer';
 import { DateTime } from 'luxon';
+import { getEnv } from '../../config/env';
 import { getPrisma } from '../../config/prisma';
 import { AuthenticatedUser } from '../../middleware/authenticate';
 import {
@@ -121,9 +124,23 @@ export class OrganizationService {
   // --------------------------------------------------------------------------
   // STAFF
   // --------------------------------------------------------------------------
-  async listStaff(page: number, limit: number, role?: UserRole) {
+  async listStaff(page: number, limit: number, role?: UserRole, departmentId?: string, search?: string) {
     const skip = (page - 1) * limit;
-    const where = role ? { user: { role } } : {};
+    const trimmed = search?.trim();
+    const where = {
+      ...(role ? { user: { role } } : {}),
+      ...(departmentId ? { departmentId } : {}),
+      ...(trimmed
+        ? {
+            OR: [
+              { firstName: { contains: trimmed, mode: 'insensitive' as const } },
+              { lastName: { contains: trimmed, mode: 'insensitive' as const } },
+              { employeeCode: { contains: trimmed, mode: 'insensitive' as const } },
+              { user: { email: { contains: trimmed, mode: 'insensitive' as const } } }
+            ]
+          }
+        : {})
+    };
     const [items, total] = await Promise.all([
       this.prisma.staff.findMany({
         where,
@@ -136,6 +153,7 @@ export class OrganizationService {
           firstName: true,
           lastName: true,
           phone: true,
+          inviteStatus: true,
           isActive: true,
           departmentId: true,
           department: { select: { id: true, code: true, name: true } },
@@ -147,6 +165,51 @@ export class OrganizationService {
       this.prisma.staff.count({ where })
     ]);
     return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  }
+
+  private async sendStaffInvitationEmail(params: {
+    to: string;
+    fullName: string;
+    role: UserRole;
+    rawToken: string;
+  }): Promise<boolean> {
+    const env = getEnv();
+    const isSandboxHost = ['127.0.0.1', 'localhost', 'mailpit'].includes(env.SMTP_HOST.toLowerCase());
+    if (!isSandboxHost && !env.EMAIL_EXTERNAL_ENABLED) {
+      return false;
+    }
+
+    const setupUrl = `${env.FRONTEND_URL.replace(/\/$/, '')}/activate?token=${encodeURIComponent(params.rawToken)}`;
+    const transporter = nodemailer.createTransport({
+      host: env.SMTP_HOST,
+      port: env.SMTP_PORT,
+      secure: env.SMTP_SECURE,
+      tls: { rejectUnauthorized: true },
+      ...(env.SMTP_USER ? { auth: { user: env.SMTP_USER, pass: env.SMTP_PASS } } : {})
+    });
+
+    try {
+      await transporter.sendMail({
+        from: `"${env.SMTP_FROM_NAME}" <${env.SMTP_FROM}>`,
+        to: params.to,
+        subject: 'MediCore — Activate Your Staff Account',
+        text: [
+          `Hello ${params.fullName},`,
+          '',
+          `A MediCore staff account has been created for you.`,
+          `Registered Email: ${params.to}`,
+          `Assigned Role: ${params.role.replace(/_/g, ' ')}`,
+          '',
+          `Set your password using this single-use link (valid for ${env.INVITATION_TOKEN_TTL_HOURS} hours):`,
+          setupUrl,
+          '',
+          'MediCore — Educational healthcare simulation. All records and transactions are simulated.'
+        ].join('\n')
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async getStaffById(id: string) {
@@ -173,7 +236,7 @@ export class OrganizationService {
     actor: AuthenticatedUser,
     input: {
       email: string;
-      password: string;
+      password?: string;
       role: UserRole;
       departmentId: string;
       employeeCode: string;
@@ -195,21 +258,42 @@ export class OrganizationService {
     }
 
     const normalizedEmail = input.email.trim().toLowerCase();
-    const existingEmail = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+    const normalizedCode = input.employeeCode.trim().toUpperCase();
+
+    const [existingEmail, existingCode] = await Promise.all([
+      this.prisma.user.findUnique({ where: { email: normalizedEmail } }),
+      this.prisma.staff.findUnique({ where: { employeeCode: normalizedCode } })
+    ]);
     if (existingEmail) throw new ConflictError('Email already exists');
+    if (existingCode) throw new ConflictError('Employee code already exists');
+
+    if (input.role === UserRole.DOCTOR && input.licenseNumber) {
+      const existingLicense = await this.prisma.provider.findUnique({
+        where: { licenseNumber: input.licenseNumber.trim() }
+      });
+      if (existingLicense) throw new ConflictError('Provider license number already exists');
+    }
 
     const dept = await this.prisma.department.findUnique({ where: { id: input.departmentId } });
     if (!dept) throw new BadRequestError('Department not found');
 
+    const env = getEnv();
     const tz = assertValidTimeZone(input.timezone ?? dept.timezone ?? DEFAULT_HOSPITAL_TIMEZONE);
-    const passwordHash = await argon2.hash(input.password, {
+    const usesInviteFlow = !input.password;
+    const secretInput = input.password ?? crypto.randomBytes(32).toString('hex');
+    const passwordHash = await argon2.hash(secretInput, {
       type: argon2.argon2id,
       memoryCost: 19456,
       timeCost: 2,
       parallelism: 1
     });
 
-    return this.prisma.$transaction(async (tx) => {
+    const rawInviteToken = usesInviteFlow ? crypto.randomBytes(32).toString('hex') : null;
+    const inviteTokenHash = rawInviteToken
+      ? crypto.createHash('sha256').update(rawInviteToken).digest('hex')
+      : null;
+
+    const created = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
           email: normalizedEmail,
@@ -224,13 +308,24 @@ export class OrganizationService {
         data: {
           userId: user.id,
           departmentId: input.departmentId,
-          employeeCode: input.employeeCode.trim().toUpperCase(),
+          employeeCode: normalizedCode,
           firstName: input.firstName.trim(),
           lastName: input.lastName.trim(),
           phone: input.phone?.trim(),
+          inviteStatus: usesInviteFlow ? 'PENDING_ACTIVATION' : 'ACTIVE',
           isActive: true
         }
       });
+
+      if (inviteTokenHash) {
+        await tx.staffActivationToken.create({
+          data: {
+            userId: user.id,
+            tokenHash: inviteTokenHash,
+            expiresAt: new Date(Date.now() + env.INVITATION_TOKEN_TTL_HOURS * 3600 * 1000)
+          }
+        });
+      }
 
       let provider = null;
       if (input.role === UserRole.DOCTOR) {
@@ -261,6 +356,166 @@ export class OrganizationService {
       );
 
       return { user, staff, provider };
+    });
+
+    let emailDelivered = true;
+    if (rawInviteToken) {
+      emailDelivered = await this.sendStaffInvitationEmail({
+        to: normalizedEmail,
+        fullName: `${created.staff.firstName} ${created.staff.lastName}`,
+        role: input.role,
+        rawToken: rawInviteToken
+      });
+      if (!emailDelivered) {
+        await this.prisma.staff.update({
+          where: { id: created.staff.id },
+          data: { inviteStatus: 'EMAIL_FAILED' }
+        });
+      }
+    }
+
+    return { ...created, emailDelivered };
+  }
+
+  async resendStaffInvite(actor: AuthenticatedUser, staffId: string, requestId: string) {
+    const staff = await this.prisma.staff.findUnique({
+      where: { id: staffId },
+      include: { user: { select: { id: true, email: true, role: true, isActive: true } } }
+    });
+    if (!staff) throw new NotFoundError('Staff member not found');
+    if (!staff.isActive || !staff.user.isActive) {
+      throw new ConflictError('Cannot invite an inactive staff account');
+    }
+
+    const env = getEnv();
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.staffActivationToken.updateMany({
+        where: { userId: staff.userId, usedAt: null },
+        data: { usedAt: new Date() }
+      });
+
+      await tx.staffActivationToken.create({
+        data: {
+          userId: staff.userId,
+          tokenHash,
+          expiresAt: new Date(Date.now() + env.INVITATION_TOKEN_TTL_HOURS * 3600 * 1000)
+        }
+      });
+
+      await tx.staff.update({
+        where: { id: staff.id },
+        data: { inviteStatus: 'PENDING_ACTIVATION' }
+      });
+
+      await auditService.record(
+        {
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          action: 'STAFF_INVITE_RESENT',
+          resourceType: 'STAFF',
+          resourceId: staff.id,
+          outcome: AuditOutcome.ALLOW,
+          requestId
+        },
+        { tx }
+      );
+    });
+
+    const emailDelivered = await this.sendStaffInvitationEmail({
+      to: staff.user.email,
+      fullName: `${staff.firstName} ${staff.lastName}`,
+      role: staff.user.role,
+      rawToken
+    });
+
+    if (!emailDelivered) {
+      await this.prisma.staff.update({
+        where: { id: staff.id },
+        data: { inviteStatus: 'EMAIL_FAILED' }
+      });
+    }
+
+    return { staffId: staff.id, emailDelivered };
+  }
+
+  async getCareAssignmentOptions() {
+    const [patients, staff] = await Promise.all([
+      this.prisma.patient.findMany({
+        where: { isActive: true },
+        orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+        take: 200,
+        select: { id: true, mrn: true, firstName: true, lastName: true }
+      }),
+      this.prisma.staff.findMany({
+        where: { isActive: true, user: { role: { in: [UserRole.DOCTOR, UserRole.NURSE] }, isActive: true } },
+        orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+        take: 200,
+        select: {
+          id: true,
+          employeeCode: true,
+          firstName: true,
+          lastName: true,
+          department: { select: { name: true } },
+          user: { select: { role: true } }
+        }
+      })
+    ]);
+    return { patients, staff };
+  }
+
+  async getMyStaffProfile(actor: AuthenticatedUser) {
+    if (!actor.staffId) {
+      throw new ForbiddenError('Staff profile not found for this account');
+    }
+    return this.getStaffById(actor.staffId);
+  }
+
+  async updateMyStaffProfile(
+    actor: AuthenticatedUser,
+    input: { firstName?: string; lastName?: string; phone?: string },
+    requestId: string
+  ) {
+    if (!actor.staffId) {
+      throw new ForbiddenError('Staff profile not found for this account');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.staff.update({
+        where: { id: actor.staffId! },
+        data: {
+          firstName: input.firstName?.trim(),
+          lastName: input.lastName?.trim(),
+          phone: input.phone?.trim()
+        },
+        select: {
+          id: true,
+          employeeCode: true,
+          firstName: true,
+          lastName: true,
+          phone: true,
+          isActive: true,
+          department: { select: { id: true, code: true, name: true } },
+          user: { select: { id: true, email: true, role: true, isActive: true } },
+          provider: { select: { id: true, licenseNumber: true, specialty: true, consultationMinutes: true, timezone: true } }
+        }
+      });
+
+      await auditService.record(
+        {
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          action: 'STAFF_SELF_PROFILE_UPDATE',
+          resourceType: 'STAFF',
+          resourceId: actor.staffId!,
+          outcome: AuditOutcome.ALLOW,
+          requestId
+        },
+        { tx }
+      );
+
+      return updated;
     });
   }
 
