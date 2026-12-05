@@ -1,0 +1,803 @@
+'use client';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import React, { useState } from 'react';
+import { ApiError, apiFetch } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import {
+  EmptyState,
+  ErrorBanner,
+  formatMinorCurrency,
+  LoadingSkeleton,
+  MetricCard,
+  PageHeader,
+  StatusBadge
+} from '../UiPrimitives';
+
+export function PatientOverview() {
+  const { user } = useAuth();
+  const appts = useQuery({
+    queryKey: ['patient', 'appointments'],
+    queryFn: () => apiFetch<{ items: Array<{ id: string; status: string; startAt: string }> }>('/appointments?limit=20')
+  });
+  const consents = useQuery({
+    queryKey: ['patient', 'consents'],
+    queryFn: () => apiFetch<{ items: Array<{ id: string; status: string }> }>('/consents?limit=20')
+  });
+  const notifs = useQuery({
+    queryKey: ['patient', 'notifications'],
+    queryFn: () => apiFetch<{ unreadCount: number; items: Array<{ id: string }> }>('/notifications?limit=10')
+  });
+  const invoices = useQuery({
+    queryKey: ['patient', 'invoices'],
+    queryFn: () => apiFetch<{ items: Array<{ id: string; balanceCents: number; currency: string }> }>('/invoices?limit=20')
+  });
+
+  const activeConsents = (consents.data?.items ?? []).filter((c) => c.status === 'GRANTED').length;
+
+  return (
+    <div>
+      <PageHeader
+        title={`Welcome, ${user?.patient?.firstName ?? 'Patient'}`}
+        subtitle={`MRN: ${user?.patient?.mrn ?? '—'} • Synthetic Patient Portal`}
+        action={
+          <Link
+            href="/patient/appointments/book"
+            className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+          >
+            Book Appointment
+          </Link>
+        }
+      />
+
+      {appts.isLoading ? (
+        <LoadingSkeleton rows={2} />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard label="Appointments" value={appts.data?.items.length ?? 0} hint="Your scheduled & past visits" />
+          <MetricCard label="Active Consents" value={activeConsents} hint="Granted clinical sharing" />
+          <MetricCard label="Unread Notifications" value={notifs.data?.unreadCount ?? 0} hint="In-app alerts" />
+          <MetricCard label="Invoices" value={invoices.data?.items.length ?? 0} hint="Simulated billing records" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PatientProfileView() {
+  const qc = useQueryClient();
+  const [phone, setPhone] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'me'],
+    queryFn: () =>
+      apiFetch<{
+        patient: {
+          id: string;
+          mrn: string;
+          firstName: string;
+          lastName: string;
+          dateOfBirth: string;
+          gender: string;
+          phone?: string;
+          bloodGroup?: string;
+        };
+      }>('/patients/me')
+  });
+
+  const updateMut = useMutation({
+    mutationFn: () =>
+      apiFetch(`/patients/${data!.patient.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ phone: phone || undefined })
+      }),
+    onSuccess: () => {
+      setMsg('Profile updated.');
+      void qc.invalidateQueries({ queryKey: ['patient', 'me'] });
+    }
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={3} />;
+  if (isError || !data) return <ErrorBanner message="Failed to load profile." onRetry={() => void refetch()} />;
+
+  return (
+    <div className="max-w-2xl">
+      <PageHeader title="My Patient Profile" subtitle={`MRN: ${data.patient.mrn}`} />
+      {msg && <p className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{msg}</p>}
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2 text-sm">
+          <div><span className="text-slate-500">Name:</span> <strong>{data.patient.firstName} {data.patient.lastName}</strong></div>
+          <div><span className="text-slate-500">Gender:</span> <strong>{data.patient.gender}</strong></div>
+          <div><span className="text-slate-500">DOB:</span> <strong>{data.patient.dateOfBirth.slice(0, 10)}</strong></div>
+          <div><span className="text-slate-500">Blood Group:</span> <strong>{data.patient.bloodGroup ?? '—'}</strong></div>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateMut.mutate();
+          }}
+          className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-end"
+        >
+          <div className="flex-1">
+            <label htmlFor="patPhone" className="block text-xs font-medium text-slate-600">
+              Synthetic Contact Phone
+            </label>
+            <input
+              id="patPhone"
+              defaultValue={data.patient.phone ?? ''}
+              onChange={(e) => setPhone(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={updateMut.isPending}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            {updateMut.isPending ? 'Saving...' : 'Save'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export function PatientProvidersView() {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['providers'],
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          specialty: string;
+          consultationMinutes: number;
+          timezone: string;
+          department: { name: string };
+          staff: { firstName: string; lastName: string };
+        }>;
+      }>('/providers?limit=50')
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={4} />;
+  if (isError) return <ErrorBanner message="Could not load providers." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader title="Synthetic Doctors & Departments" subtitle="Browse providers and book an available slot." />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {(data?.items ?? []).map((p) => (
+          <div key={p.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="font-semibold text-slate-900">Dr. {p.staff.firstName} {p.staff.lastName}</h2>
+            <p className="text-sm text-teal-700">{p.specialty}</p>
+            <p className="mt-1 text-xs text-slate-500">{p.department.name} • {p.consultationMinutes} min ({p.timezone})</p>
+            <Link
+              href={`/patient/appointments/book?providerId=${p.id}`}
+              className="mt-4 inline-block rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              View Slots &amp; Book
+            </Link>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function PatientBookAppointmentView() {
+  const qc = useQueryClient();
+  const [providerId, setProviderId] = useState('');
+  const [date, setDate] = useState('2027-02-15');
+  const [reason, setReason] = useState('Synthetic routine consultation');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const providers = useQuery({
+    queryKey: ['providers'],
+    queryFn: () =>
+      apiFetch<{ items: Array<{ id: string; specialty: string; staff: { firstName: string; lastName: string } }> }>('/providers?limit=50')
+  });
+
+  const activeProviderId = providerId || providers.data?.items[0]?.id || '';
+
+  const slots = useQuery({
+    queryKey: ['slots', activeProviderId, date],
+    enabled: Boolean(activeProviderId && date),
+    queryFn: () =>
+      apiFetch<{ slots: Array<{ startAt: string; endAt: string; localStart: string; timezone: string }> }>(
+        `/providers/${activeProviderId}/slots?date=${date}&tz=Asia/Kolkata`
+      )
+  });
+
+  const bookMut = useMutation({
+    mutationFn: (slot: { startAt: string; endAt: string }) =>
+      apiFetch('/appointments', {
+        method: 'POST',
+        body: JSON.stringify({
+          providerId: activeProviderId,
+          startAt: slot.startAt,
+          endAt: slot.endAt,
+          reason
+        })
+      }),
+    onSuccess: () => {
+      setFeedback({ type: 'ok', text: 'Appointment booked successfully.' });
+      void qc.invalidateQueries({ queryKey: ['slots'] });
+      void qc.invalidateQueries({ queryKey: ['patient', 'appointments'] });
+    },
+    onError: (err) => {
+      setFeedback({
+        type: 'err',
+        text: err instanceof ApiError ? err.message : 'Could not book slot.'
+      });
+    }
+  });
+
+  return (
+    <div>
+      <PageHeader title="Book Synthetic Appointment" subtitle="Available slots are computed in Asia/Kolkata and stored in UTC." />
+      {feedback && (
+        <div
+          role="alert"
+          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
+            feedback.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-3">
+        <div>
+          <label htmlFor="bookProvider" className="block text-xs font-medium text-slate-600">Doctor</label>
+          <select
+            id="bookProvider"
+            value={activeProviderId}
+            onChange={(e) => setProviderId(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          >
+            {(providers.data?.items ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                Dr. {p.staff.firstName} {p.staff.lastName} ({p.specialty})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="bookDate" className="block text-xs font-medium text-slate-600">Date</label>
+          <input
+            id="bookDate"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <label htmlFor="bookReason" className="block text-xs font-medium text-slate-600">Reason</label>
+          <input
+            id="bookReason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+      </div>
+
+      {slots.isLoading ? (
+        <LoadingSkeleton rows={3} />
+      ) : (slots.data?.slots ?? []).length === 0 ? (
+        <EmptyState title="No available slots on this date" description="Try another weekday or join the waiting list." />
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {slots.data!.slots.map((s) => (
+            <button
+              key={s.startAt}
+              type="button"
+              disabled={bookMut.isPending}
+              onClick={() => bookMut.mutate(s)}
+              className="rounded-lg border border-slate-200 bg-white p-3 text-left text-sm hover:border-teal-600 hover:bg-teal-50 disabled:opacity-50"
+            >
+              <div className="font-semibold text-slate-900">{s.localStart.slice(11, 16)} IST</div>
+              <div className="text-xs text-slate-500">UTC: {s.startAt.slice(11, 16)}</div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PatientAppointmentsView() {
+  const qc = useQueryClient();
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'appointments'],
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          startAt: string;
+          endAt: string;
+          status: string;
+          reason: string;
+          provider: { specialty: string; staff: { firstName: string; lastName: string } };
+        }>;
+      }>('/appointments?limit=50')
+  });
+
+  const cancelMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/appointments/${id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Cancelled by patient' })
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['patient', 'appointments'] }),
+    onError: (e) => setErrMsg(e instanceof ApiError ? e.message : 'Cancel failed')
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={4} />;
+  if (isError) return <ErrorBanner message="Could not load appointments." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader
+        title="My Appointments"
+        action={
+          <Link href="/patient/appointments/book" className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white">
+            Book New
+          </Link>
+        }
+      />
+      {errMsg && <ErrorBanner message={errMsg} />}
+      {(data?.items ?? []).length === 0 ? (
+        <EmptyState title="No appointments yet" />
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Doctor</th>
+                <th className="px-4 py-3">Start (UTC)</th>
+                <th className="px-4 py-3">Reason</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {data!.items.map((a) => (
+                <tr key={a.id}>
+                  <td className="px-4 py-3 font-medium">Dr. {a.provider.staff.firstName} {a.provider.staff.lastName}</td>
+                  <td className="px-4 py-3">{new Date(a.startAt).toISOString().replace('T', ' ').slice(0, 16)}</td>
+                  <td className="px-4 py-3">{a.reason}</td>
+                  <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
+                  <td className="px-4 py-3">
+                    {(a.status === 'SCHEDULED' || a.status === 'CONFIRMED') && (
+                      <button
+                        type="button"
+                        onClick={() => cancelMut.mutate(a.id)}
+                        className="rounded border border-rose-300 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PatientWaitlistView() {
+  const qc = useQueryClient();
+  const [providerId, setProviderId] = useState('');
+  const [date, setDate] = useState('2027-02-20');
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const providers = useQuery({
+    queryKey: ['providers'],
+    queryFn: () => apiFetch<{ items: Array<{ id: string; staff: { firstName: string; lastName: string } }> }>('/providers?limit=50')
+  });
+  const waitlist = useQuery({
+    queryKey: ['patient', 'waitlist'],
+    queryFn: () =>
+      apiFetch<{ items: Array<{ id: string; status: string; preferredStart: string; provider: { staff: { firstName: string; lastName: string } } }> }>('/waitlist?limit=20')
+  });
+
+  const activeProv = providerId || providers.data?.items[0]?.id || '';
+
+  const joinMut = useMutation({
+    mutationFn: () =>
+      apiFetch('/waitlist', {
+        method: 'POST',
+        body: JSON.stringify({
+          providerId: activeProv,
+          preferredStart: `${date}T04:30:00.000Z`,
+          preferredEnd: `${date}T05:00:00.000Z`,
+          notes: 'Synthetic waitlist request'
+        })
+      }),
+    onSuccess: () => {
+      setMsg('Added to waiting list.');
+      void qc.invalidateQueries({ queryKey: ['patient', 'waitlist'] });
+    },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : 'Failed to join waitlist')
+  });
+
+  const acceptMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/waitlist/${id}/accept`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['patient', 'waitlist'] })
+  });
+
+  const cancelMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/waitlist/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['patient', 'waitlist'] })
+  });
+
+  return (
+    <div>
+      <PageHeader title="Appointment Waitlist" subtitle="FIFO queue for synthetic appointment openings." />
+      {msg && <p className="mb-4 rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
+      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div>
+          <label className="block text-xs font-medium text-slate-600">Doctor</label>
+          <select value={activeProv} onChange={(e) => setProviderId(e.target.value)} className="mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm">
+            {(providers.data?.items ?? []).map((p) => (
+              <option key={p.id} value={p.id}>Dr. {p.staff.firstName} {p.staff.lastName}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-slate-600">Preferred Date</label>
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <button type="button" onClick={() => joinMut.mutate()} className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white">
+          Join Waitlist
+        </button>
+      </div>
+
+      <div className="space-y-3">
+        {(waitlist.data?.items ?? []).map((w) => (
+          <div key={w.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
+            <div>
+              <p className="font-medium">Dr. {w.provider.staff.firstName} {w.provider.staff.lastName}</p>
+              <p className="text-xs text-slate-500">Preferred: {w.preferredStart.slice(0, 16)}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <StatusBadge status={w.status} />
+              {w.status === 'OFFERED' && (
+                <button type="button" onClick={() => acceptMut.mutate(w.id)} className="rounded bg-teal-700 px-3 py-1 text-xs font-semibold text-white">
+                  Accept Offer
+                </button>
+              )}
+              {(w.status === 'WAITING' || w.status === 'OFFERED') && (
+                <button type="button" onClick={() => cancelMut.mutate(w.id)} className="rounded border border-rose-300 px-3 py-1 text-xs text-rose-700">
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function PatientRecordsView() {
+  const { user } = useAuth();
+  const patientId = user?.patient?.id;
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'clinical-summary', patientId],
+    enabled: Boolean(patientId),
+    queryFn: () =>
+      apiFetch<{
+        clinicalSummary: {
+          encounters: Array<{
+            id: string;
+            status: string;
+            chiefComplaint: string;
+            startedAt: string;
+            diagnoses: Array<{ id: string; icd10Code: string; description: string }>;
+            vitals: Array<{ id: string; temperatureCelsius?: number; heartRateBpm?: number; spo2Percent?: number }>;
+          }>;
+        };
+      }>(`/patients/${patientId}/clinical-summary`)
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={3} />;
+  if (isError) return <ErrorBanner message="Could not load clinical records." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader title="My Clinical Records" subtitle="Synthetic encounters, diagnoses, and recorded vitals." />
+      {(data?.clinicalSummary.encounters ?? []).length === 0 ? (
+        <EmptyState title="No encounters recorded yet" />
+      ) : (
+        <div className="space-y-4">
+          {data!.clinicalSummary.encounters.map((enc) => (
+            <div key={enc.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-slate-900">{enc.chiefComplaint}</h2>
+                <StatusBadge status={enc.status} />
+              </div>
+              <p className="mt-1 text-xs text-slate-500">{enc.startedAt.slice(0, 16)}</p>
+              {enc.diagnoses.length > 0 && (
+                <div className="mt-3 text-sm">
+                  <strong>Diagnoses:</strong> {enc.diagnoses.map((d) => `${d.icd10Code} (${d.description})`).join(', ')}
+                </div>
+              )}
+              {enc.vitals.length > 0 && (
+                <div className="mt-2 text-xs text-slate-600">
+                  Latest Vitals: Temp {enc.vitals[0].temperatureCelsius ?? '—'}°C • HR {enc.vitals[0].heartRateBpm ?? '—'} bpm • SpO2 {enc.vitals[0].spo2Percent ?? '—'}%
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PatientPrescriptionsView() {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'prescriptions'],
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          status: string;
+          issuedAt: string;
+          items: Array<{ id: string; medicationName: string; dosage: string; frequency: string; durationDays: number }>;
+        }>;
+      }>('/prescriptions?limit=50')
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={3} />;
+  if (isError) return <ErrorBanner message="Could not load prescriptions." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader title="My Released Prescriptions" subtitle="Draft prescriptions remain hidden until issued by your doctor." />
+      {(data?.items ?? []).length === 0 ? (
+        <EmptyState title="No released prescriptions" />
+      ) : (
+        <div className="space-y-4">
+          {data!.items.map((rx) => (
+            <div key={rx.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold">Issued: {rx.issuedAt.slice(0, 10)}</span>
+                <StatusBadge status={rx.status} />
+              </div>
+              <ul className="mt-3 space-y-1 text-sm text-slate-700">
+                {rx.items.map((i) => (
+                  <li key={i.id}>• {i.medicationName} — {i.dosage}, {i.frequency} ({i.durationDays} days)</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PatientLabResultsView() {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'lab-orders'],
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          status: string;
+          labTest: { code: string; name: string; unit: string; referenceRange: string };
+          results: Array<{ id: string; resultValue: string; unit: string; isAbnormal: boolean; publishedAt: string }>;
+        }>;
+      }>('/lab-orders?limit=50')
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={3} />;
+  if (isError) return <ErrorBanner message="Could not load lab results." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader title="My Laboratory Results" subtitle="Only verified and published synthetic results are shown." />
+      {(data?.items ?? []).length === 0 ? (
+        <EmptyState title="No laboratory orders" />
+      ) : (
+        <div className="space-y-4">
+          {data!.items.map((o) => (
+            <div key={o.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold">{o.labTest.name} ({o.labTest.code})</h2>
+                <StatusBadge status={o.status} />
+              </div>
+              <p className="mt-1 text-xs text-slate-500">Reference: {o.labTest.referenceRange} {o.labTest.unit}</p>
+              {o.results.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">Result pending verification/publication.</p>
+              ) : (
+                o.results.map((r) => (
+                  <p key={r.id} className="mt-2 text-sm font-medium text-slate-800">
+                    Result: {r.resultValue} {r.unit} {r.isAbnormal ? '(Abnormal)' : '(Normal)'}
+                  </p>
+                ))
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PatientBillingView() {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'invoices'],
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          invoiceNumber: string;
+          status: string;
+          currency: string;
+          totalCents: number;
+          paidCents: number;
+          balanceCents: number;
+          payments: Array<{ id: string; amountCents: number; method: string; reference: string }>;
+        }>;
+      }>('/invoices?limit=50')
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={3} />;
+  if (isError) return <ErrorBanner message="Could not load billing." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader title="Simulated Billing & Invoices" subtitle="Educational simulation only — no real payments." />
+      {(data?.items ?? []).length === 0 ? (
+        <EmptyState title="No invoices found" />
+      ) : (
+        <div className="space-y-4">
+          {data!.items.map((inv) => (
+            <div key={inv.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold">{inv.invoiceNumber}</h2>
+                <StatusBadge status={inv.status} />
+              </div>
+              <div className="mt-2 flex flex-wrap gap-6 text-sm text-slate-700">
+                <span>Total: <strong>{formatMinorCurrency(inv.totalCents, inv.currency)}</strong></span>
+                <span>Paid: <strong>{formatMinorCurrency(inv.paidCents, inv.currency)}</strong></span>
+                <span>Balance: <strong>{formatMinorCurrency(inv.balanceCents, inv.currency)}</strong></span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PatientConsentsView() {
+  const qc = useQueryClient();
+  const [scope, setScope] = useState('FULL_CARE');
+  const [purpose, setPurpose] = useState('Clinical care access');
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'consents'],
+    queryFn: () =>
+      apiFetch<{ items: Array<{ id: string; scope: string; status: string; purpose: string; effectiveAt: string }> }>('/consents?limit=50')
+  });
+
+  const grantMut = useMutation({
+    mutationFn: () =>
+      apiFetch('/consents', {
+        method: 'POST',
+        body: JSON.stringify({ scope, purpose })
+      }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['patient', 'consents'] })
+  });
+
+  const revokeMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/consents/${id}/revoke`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['patient', 'consents'] })
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={3} />;
+  if (isError) return <ErrorBanner message="Could not load consents." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader title="Consent Management" subtitle="Grant or revoke clinical data access consents." />
+      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div>
+          <label className="block text-xs font-medium text-slate-600">Scope</label>
+          <select value={scope} onChange={(e) => setScope(e.target.value)} className="mt-1 rounded-lg border border-slate-300 px-3 py-2 text-sm">
+            <option value="FULL_CARE">FULL_CARE</option>
+            <option value="CLINICAL_SUMMARY_READ">CLINICAL_SUMMARY_READ</option>
+            <option value="LAB_RESULTS_READ">LAB_RESULTS_READ</option>
+          </select>
+        </div>
+        <div className="flex-1">
+          <label className="block text-xs font-medium text-slate-600">Purpose</label>
+          <input value={purpose} onChange={(e) => setPurpose(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <button type="button" onClick={() => grantMut.mutate()} className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white">
+          Grant Consent
+        </button>
+      </div>
+
+      <div className="space-y-3">
+        {(data?.items ?? []).map((c) => (
+          <div key={c.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
+            <div>
+              <p className="font-medium text-slate-900">{c.scope}</p>
+              <p className="text-xs text-slate-500">{c.purpose} • Effective {c.effectiveAt.slice(0, 10)}</p>
+            </div>
+            <div className="flex items-center gap-3">
+              <StatusBadge status={c.status} />
+              {c.status === 'GRANTED' && (
+                <button
+                  type="button"
+                  onClick={() => revokeMut.mutate(c.id)}
+                  className="rounded border border-rose-300 px-3 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                >
+                  Revoke
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function PatientNotificationsView() {
+  const qc = useQueryClient();
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['patient', 'notifications'],
+    queryFn: () =>
+      apiFetch<{ items: Array<{ id: string; subject: string; bodyPreview: string; readAt: string | null; createdAt: string }> }>('/notifications?limit=50')
+  });
+
+  const readAllMut = useMutation({
+    mutationFn: () => apiFetch('/notifications/read-all', { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['patient', 'notifications'] })
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={3} />;
+  if (isError) return <ErrorBanner message="Could not load notifications." onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <PageHeader
+        title="In-App Notifications"
+        action={
+          <button type="button" onClick={() => readAllMut.mutate()} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium">
+            Mark All Read
+          </button>
+        }
+      />
+      {(data?.items ?? []).length === 0 ? (
+        <EmptyState title="No notifications" />
+      ) : (
+        <div className="space-y-2">
+          {data!.items.map((n) => (
+            <div key={n.id} className={`rounded-xl border p-4 ${n.readAt ? 'border-slate-200 bg-white' : 'border-teal-200 bg-teal-50/40'}`}>
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-slate-900">{n.subject}</h2>
+                <span className="text-xs text-slate-500">{n.createdAt.slice(0, 16)}</span>
+              </div>
+              <p className="mt-1 text-sm text-slate-600">{n.bodyPreview}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
