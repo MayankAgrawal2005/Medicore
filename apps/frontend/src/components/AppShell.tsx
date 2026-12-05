@@ -72,6 +72,8 @@ const ROLE_NAV: Record<UserRole, NavItem[]> = {
     { label: 'Care Assignments', href: '/admin/care-assignments' },
     { label: 'Providers', href: '/admin/providers' },
     { label: 'Audit Logs', href: '/admin/audit-logs' },
+    { label: 'Analytics', href: '/admin/analytics' },
+    { label: 'Integrations', href: '/admin/integrations' },
     { label: 'System Status', href: '/admin/system-status' }
   ]
 };

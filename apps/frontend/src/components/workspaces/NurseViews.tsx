@@ -152,7 +152,9 @@ export function NurseVitalsView() {
         </select>
         <input value={temp} onChange={(e) => setTemp(e.target.value)} placeholder="Temp °C" className="rounded border border-slate-300 px-2 py-2 text-xs" />
         <input value={sys} onChange={(e) => setSys(e.target.value)} placeholder="Sys BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+        <input value={dia} onChange={(e) => setDia(e.target.value)} placeholder="Dia BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
         <input value={hr} onChange={(e) => setHr(e.target.value)} placeholder="HR bpm" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+        <input value={spo2} onChange={(e) => setSpo2(e.target.value)} placeholder="SpO2 %" className="rounded border border-slate-300 px-2 py-2 text-xs" />
         <button type="button" onClick={() => vitalsMut.mutate()} className="rounded bg-teal-700 px-3 py-2 text-xs font-semibold text-white">
           Record Vitals
         </button>

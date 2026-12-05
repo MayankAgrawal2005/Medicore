@@ -7,7 +7,6 @@ import { useAuth } from '../../lib/auth';
 import {
   AccessDeniedCard,
   EmptyState,
-  ErrorBanner,
   LoadingSkeleton,
   MetricCard,
   PageHeader,
@@ -411,6 +410,7 @@ export function DoctorPrescriptionsView() {
         <input value={med} onChange={(e) => setMed(e.target.value)} placeholder="Medication" className="rounded border border-slate-300 px-2 py-2 text-xs" />
         <input value={dosage} onChange={(e) => setDosage(e.target.value)} placeholder="Dosage" className="rounded border border-slate-300 px-2 py-2 text-xs" />
         <input value={freq} onChange={(e) => setFreq(e.target.value)} placeholder="Frequency" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+        <input type="number" min={1} max={365} value={days} onChange={(e) => setDays(Number(e.target.value))} placeholder="Days" className="rounded border border-slate-300 px-2 py-2 text-xs" />
         <button type="button" onClick={() => createMut.mutate()} className="rounded bg-teal-700 px-3 py-2 text-xs font-semibold text-white">
           Create Draft
         </button>
