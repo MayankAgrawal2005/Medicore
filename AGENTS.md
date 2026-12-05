@@ -10,6 +10,7 @@
 2. **Preserve working implementations.** Do not rewrite working code, weaken security, or delete valid migrations/tests.
 3. **Stop after the requested phase.** Do not start future phases or unrelated features unless explicitly instructed.
 4. **No unauthorized technology substitutions.** Any change to the approved stack requires explicit evaluator approval documented in `docs/APPROVALS.md`.
+5. **Mandatory UAT & Deployment Gate.** Public deployment is prohibited until the user has completed manual user acceptance testing, all blocking defects have been resolved, and the user has explicitly approved deployment.
 
 ## 3. Approved Technology Stack
 - **Frontend:** React, Next.js App Router, TypeScript, Tailwind CSS, shadcn/ui, Lucide React, TanStack Query, React Hook Form, Zod, Recharts (Phase 02+).
