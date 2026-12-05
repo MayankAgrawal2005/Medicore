@@ -684,9 +684,9 @@ export function PatientRecordsView() {
 
   return (
     <div>
-      <PageHeader title="My Clinical Records" subtitle="Synthetic encounters, diagnoses, and recorded vitals." />
+      <PageHeader title="My Clinical Records" subtitle="Synthetic consultations, diagnoses, and recorded vitals." />
       {(data?.clinicalSummary.encounters ?? []).length === 0 ? (
-        <EmptyState title="No encounters recorded yet" />
+        <EmptyState title="No consultations recorded yet" />
       ) : (
         <div className="space-y-4">
           {data!.clinicalSummary.encounters.map((enc) => (

@@ -69,7 +69,7 @@ const ROLE_NAV: Record<UserRole, NavItem[]> = {
     { label: 'Schedule', href: '/doctor/schedule', icon: Clock },
     { label: 'Appointments', href: '/doctor/appointments', icon: Calendar },
     { label: 'Assigned Patients', href: '/doctor/patients', icon: Users },
-    { label: 'Encounters', href: '/doctor/encounters', icon: Stethoscope },
+    { label: 'Consultations', href: '/doctor/encounters', icon: Stethoscope },
     { label: 'Prescriptions', href: '/doctor/prescriptions', icon: Pill },
     { label: 'Lab Orders', href: '/doctor/lab-orders', icon: FlaskConical }
   ],
@@ -77,7 +77,7 @@ const ROLE_NAV: Record<UserRole, NavItem[]> = {
     { label: 'Overview', href: '/nurse', icon: LayoutDashboard },
     { label: 'Assigned Patients', href: '/nurse/patients', icon: Users },
     { label: 'Appointments', href: '/nurse/appointments', icon: Calendar },
-    { label: 'Encounters', href: '/nurse/encounters', icon: Stethoscope },
+    { label: 'Consultations', href: '/nurse/encounters', icon: Stethoscope },
     { label: 'Record Vitals', href: '/nurse/vitals', icon: HeartPulse }
   ],
   LAB_TECHNICIAN: [
@@ -100,7 +100,7 @@ const ROLE_NAV: Record<UserRole, NavItem[]> = {
     { label: 'Providers', href: '/admin/providers', icon: Stethoscope },
     { label: 'Audit Logs', href: '/admin/audit-logs', icon: ShieldCheck },
     { label: 'Analytics', href: '/admin/analytics', icon: BarChart3 },
-    { label: 'Integrations', href: '/admin/integrations', icon: Workflow }
+    { label: 'Integration Activity', href: '/admin/integrations', icon: Workflow }
   ]
 };
 

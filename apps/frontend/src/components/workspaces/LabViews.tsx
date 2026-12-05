@@ -53,7 +53,7 @@ export function LabOrdersView() {
   });
 
   const stepMut = useMutation({
-    mutationFn: ({ id, step }: { id: string; step: 'collect' | 'start-processing' | 'verify' | 'publish' }) =>
+    mutationFn: ({ id, step }: { id: string; step: 'claim' | 'collect' | 'start-processing' | 'verify' | 'publish' }) =>
       apiFetch(`/lab-orders/${id}/${step}`, { method: 'POST', body: JSON.stringify({}) }),
     onSuccess: () => {
       setMsg('Lab workflow updated.');
@@ -83,8 +83,11 @@ export function LabOrdersView() {
                 </div>
                 <div className="flex items-center gap-2">
                   <StatusBadge status={o.status} />
+                  {(o.status === 'ORDERED' || o.status === 'COLLECTED') && !(o as { assignedToStaffId?: string | null }).assignedToStaffId && (
+                    <button type="button" disabled={stepMut.isPending} onClick={() => stepMut.mutate({ id: o.id, step: 'claim' })} className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50">Claim</button>
+                  )}
                   {o.status === 'ORDERED' && (
-                    <button type="button" onClick={() => stepMut.mutate({ id: o.id, step: 'collect' })} className="rounded bg-slate-900 px-2.5 py-1 text-xs text-white">Collect</button>
+                    <button type="button" disabled={stepMut.isPending} onClick={() => stepMut.mutate({ id: o.id, step: 'collect' })} className="rounded bg-slate-900 px-2.5 py-1 text-xs text-white disabled:opacity-50">Collect</button>
                   )}
                   {o.status === 'COLLECTED' && (
                     <button type="button" onClick={() => stepMut.mutate({ id: o.id, step: 'start-processing' })} className="rounded bg-teal-700 px-2.5 py-1 text-xs text-white">Start Processing</button>

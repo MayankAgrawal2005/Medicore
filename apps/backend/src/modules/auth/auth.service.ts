@@ -441,13 +441,26 @@ export class AuthService {
     const tokenHash = createHash('sha256').update(rawToken.trim()).digest('hex');
     const record = await this.prisma.staffActivationToken.findUnique({
       where: { tokenHash },
-      include: { user: { select: { id: true, email: true, role: true, isActive: true, staff: { select: { id: true } } } } }
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            isActive: true,
+            staff: { select: { id: true, isActive: true, inviteStatus: true } }
+          }
+        }
+      }
     });
 
     if (!record || record.usedAt !== null || record.expiresAt <= new Date()) {
       throw new UnauthorizedError('Activation link is invalid or has expired');
     }
-    if (!record.user.isActive) {
+    const staffRecord = record.user.staff;
+    const pendingStatuses = ['PENDING_ACTIVATION', 'PENDING_INVITATION', 'DELIVERY_UNCERTAIN', 'EMAIL_FAILED'];
+    const isPendingStaff = staffRecord ? pendingStatuses.includes(staffRecord.inviteStatus) : false;
+    if (staffRecord?.inviteStatus === 'INACTIVE' || (!record.user.isActive && !isPendingStaff)) {
       throw new UnauthorizedError('Staff account is deactivated');
     }
 
@@ -469,13 +482,13 @@ export class AuthService {
 
       await tx.user.update({
         where: { id: record.userId },
-        data: { passwordHash }
+        data: { passwordHash, isActive: true }
       });
 
       if (record.user.staff) {
         await tx.staff.update({
           where: { id: record.user.staff.id },
-          data: { inviteStatus: 'ACTIVE' }
+          data: { inviteStatus: 'ACTIVE', isActive: true }
         });
       }
 

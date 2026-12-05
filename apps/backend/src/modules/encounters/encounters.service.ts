@@ -1,7 +1,11 @@
 import {
   AppointmentStatus,
   AuditOutcome,
+  CareAssignmentRole,
+  ConsentScope,
+  ConsentStatus,
   EncounterStatus,
+  LabOrderStatus,
   Prisma,
   PrismaClient,
   UserRole
@@ -30,9 +34,24 @@ export class EncountersService {
       const prov = await this.prisma.provider.findUnique({ where: { staffId: actor.staffId ?? '__none__' } });
       where.providerId = prov?.id ?? '__none__';
     } else if (actor.role === UserRole.NURSE) {
-      where.patient = {
-        careAssignments: { some: { staffId: actor.staffId ?? '__none__', isActive: true } }
-      };
+      const nurseStaff = actor.staffId
+        ? await this.prisma.staff.findUnique({ where: { id: actor.staffId }, select: { departmentId: true } })
+        : null;
+      where.OR = [
+        {
+          patient: {
+            careAssignments: { some: { staffId: actor.staffId ?? '__none__', isActive: true } }
+          }
+        },
+        ...(nurseStaff
+          ? [
+              {
+                status: { in: [EncounterStatus.OPEN, EncounterStatus.IN_PROGRESS] },
+                provider: { departmentId: nurseStaff.departmentId }
+              }
+            ]
+          : [])
+      ];
     } else {
       throw new ForbiddenError('Role is not authorized to list encounters');
     }
@@ -44,8 +63,31 @@ export class EncountersService {
         skip,
         take: limit,
         include: {
-          patient: { select: { id: true, mrn: true, firstName: true, lastName: true } },
-          provider: { select: { id: true, specialty: true, staff: { select: { firstName: true, lastName: true } } } },
+          patient: {
+            select: {
+              id: true,
+              mrn: true,
+              firstName: true,
+              lastName: true,
+              ...(actor.staffId
+                ? {
+                    careAssignments: {
+                      where: { staffId: actor.staffId, isActive: true },
+                      select: { id: true, role: true }
+                    }
+                  }
+                : {})
+            }
+          },
+          provider: {
+            select: {
+              id: true,
+              departmentId: true,
+              specialty: true,
+              staff: { select: { firstName: true, lastName: true } }
+            }
+          },
+          appointment: { select: { id: true, startAt: true, endAt: true, status: true, reason: true } },
           diagnoses: true,
           vitals: true
         }
@@ -56,25 +98,126 @@ export class EncountersService {
     return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
+  async claimNurseEncounter(actor: AuthenticatedUser, id: string, requestId: string) {
+    if (actor.role !== UserRole.NURSE || !actor.staffId) {
+      throw new ForbiddenError('Only active nurses can claim nursing queue consultations');
+    }
+    const [nurseStaff, encounter] = await Promise.all([
+      this.prisma.staff.findUnique({ where: { id: actor.staffId }, select: { id: true, departmentId: true, isActive: true } }),
+      this.prisma.encounter.findUnique({
+        where: { id },
+        include: { provider: { select: { departmentId: true } } }
+      })
+    ]);
+    if (!nurseStaff || !nurseStaff.isActive) {
+      throw new ForbiddenError('Active nurse profile required');
+    }
+    if (!encounter) throw new NotFoundError('Consultation not found');
+    if (encounter.provider.departmentId !== nurseStaff.departmentId) {
+      throw new ForbiddenError('Cannot claim consultations outside your department');
+    }
+    if (encounter.status !== EncounterStatus.OPEN && encounter.status !== EncounterStatus.IN_PROGRESS) {
+      throw new ConflictError(`Cannot claim consultation in status ${encounter.status}`, 'INVALID_WORKFLOW_TRANSITION');
+    }
+
+    const now = new Date();
+    const consent = await this.prisma.consent.findFirst({
+      where: {
+        patientId: encounter.patientId,
+        status: ConsentStatus.GRANTED,
+        revokedAt: null,
+        effectiveAt: { lte: now },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        AND: [
+          { OR: [{ granteeStaffId: actor.staffId }, { granteeStaffId: null }] },
+          { scope: { in: [ConsentScope.CLINICAL_SUMMARY_READ, ConsentScope.FULL_CARE] } }
+        ]
+      },
+      select: { id: true }
+    });
+    if (!consent) {
+      throw new ForbiddenError('Required patient consent is missing or revoked');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.careAssignment.upsert({
+        where: {
+          patientId_staffId_role: {
+            patientId: encounter.patientId,
+            staffId: actor.staffId!,
+            role: CareAssignmentRole.ASSIGNED_NURSE
+          }
+        },
+        create: {
+          patientId: encounter.patientId,
+          staffId: actor.staffId!,
+          role: CareAssignmentRole.ASSIGNED_NURSE,
+          isActive: true
+        },
+        update: { isActive: true, endedAt: null }
+      });
+
+      await auditService.record(
+        {
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          action: 'NURSE_QUEUE_CLAIM',
+          resourceType: 'ENCOUNTER',
+          resourceId: id,
+          outcome: AuditOutcome.ALLOW,
+          requestId
+        },
+        { tx }
+      );
+    });
+
+    return { claimed: true, encounterId: id };
+  }
+
   async getEncounterById(actor: AuthenticatedUser, id: string, requestId: string) {
     const encounter = await this.prisma.encounter.findUnique({
       where: { id },
       include: {
-        patient: { select: { id: true, mrn: true, firstName: true, lastName: true } },
-        provider: { select: { id: true, staffId: true, specialty: true, staff: { select: { firstName: true, lastName: true } } } },
+        patient: {
+          select: {
+            id: true,
+            mrn: true,
+            firstName: true,
+            lastName: true,
+            ...(actor.staffId
+              ? {
+                  careAssignments: {
+                    where: { staffId: actor.staffId, isActive: true },
+                    select: { id: true, role: true, isActive: true }
+                  }
+                }
+              : {})
+          }
+        },
+        provider: {
+          select: {
+            id: true,
+            staffId: true,
+            specialty: true,
+            department: { select: { id: true, name: true, code: true, timezone: true } },
+            staff: { select: { firstName: true, lastName: true } }
+          }
+        },
+        appointment: { select: { id: true, startAt: true, endAt: true, status: true, reason: true } },
         diagnoses: true,
         vitals: { orderBy: { recordedAt: 'desc' } },
         prescriptions: {
           where: actor.role === UserRole.PATIENT ? { status: { not: 'DRAFT' } } : undefined,
-          include: { items: true }
+          include: { items: true },
+          orderBy: { createdAt: 'desc' }
         },
-        labOrders: { include: { labTest: true, results: true } }
+        labOrders: { include: { labTest: true, results: true }, orderBy: { orderedAt: 'desc' } }
       }
     });
     if (!encounter) throw new NotFoundError('Encounter not found');
 
     await authorizationPolicy.authorizeClinicalSummaryRead(actor, encounter.patientId, requestId);
-    return encounter;
+    return { ...encounter, consentGranted: true };
   }
 
   async createEncounter(
@@ -98,7 +241,20 @@ export class EncountersService {
       throw new ForbiddenError('Appointment belongs to a different provider');
     }
     if (appt.encounter) {
-      throw new ConflictError('An encounter already exists for this appointment', 'DUPLICATE_ENCOUNTER');
+      if (
+        appt.encounter.status === EncounterStatus.OPEN &&
+        appt.encounter.chiefComplaint === appt.reason &&
+        input.chiefComplaint.trim() !== appt.reason
+      ) {
+        return this.prisma.encounter.update({
+          where: { id: appt.encounter.id },
+          data: {
+            chiefComplaint: input.chiefComplaint.trim(),
+            ...(input.clinicalNotes !== undefined ? { clinicalNotes: input.clinicalNotes } : {})
+          }
+        });
+      }
+      throw new ConflictError('A consultation already exists for this appointment', 'DUPLICATE_ENCOUNTER');
     }
     if (
       appt.status !== AppointmentStatus.CHECKED_IN &&
@@ -325,7 +481,7 @@ export class EncountersService {
     });
   }
 
-  async completeEncounter(actor: AuthenticatedUser, id: string, requestId: string) {
+  async completeEncounter(actor: AuthenticatedUser, id: string, requestId: string, clinicalNotes?: string) {
     if (actor.role !== UserRole.DOCTOR || !actor.staffId) {
       throw new ForbiddenError('Only doctors can complete encounters');
     }
@@ -350,7 +506,11 @@ export class EncountersService {
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.encounter.update({
         where: { id },
-        data: { status: EncounterStatus.COMPLETED, endedAt: new Date() }
+        data: {
+          status: EncounterStatus.COMPLETED,
+          endedAt: new Date(),
+          ...(clinicalNotes !== undefined ? { clinicalNotes: clinicalNotes.trim() } : {})
+        }
       });
       if (encounter.appointmentId) {
         await tx.appointment.update({
@@ -358,6 +518,45 @@ export class EncountersService {
           data: { status: AppointmentStatus.COMPLETED }
         });
       }
+
+      // End temporary CONSULTING_DOCTOR access if no other open encounters, checked-in appts, or pending labs exist
+      const [otherOpenEnc, otherCheckedInAppt, pendingLabs] = await Promise.all([
+        tx.encounter.count({
+          where: {
+            patientId: encounter.patientId,
+            providerId: encounter.providerId,
+            id: { not: id },
+            status: { in: [EncounterStatus.OPEN, EncounterStatus.IN_PROGRESS] }
+          }
+        }),
+        tx.appointment.count({
+          where: {
+            patientId: encounter.patientId,
+            providerId: encounter.providerId,
+            status: { in: [AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_PROGRESS] }
+          }
+        }),
+        tx.labOrder.count({
+          where: {
+            patientId: encounter.patientId,
+            orderedByProviderId: encounter.providerId,
+            status: { notIn: [LabOrderStatus.COMPLETED, LabOrderStatus.CANCELLED] }
+          }
+        })
+      ]);
+
+      if (otherOpenEnc === 0 && otherCheckedInAppt === 0 && pendingLabs === 0) {
+        await tx.careAssignment.updateMany({
+          where: {
+            patientId: encounter.patientId,
+            staffId: encounter.provider.staffId,
+            role: CareAssignmentRole.CONSULTING_DOCTOR,
+            isActive: true
+          },
+          data: { isActive: false, endedAt: new Date() }
+        });
+      }
+
       await auditService.record(
         {
           actorUserId: actor.userId,

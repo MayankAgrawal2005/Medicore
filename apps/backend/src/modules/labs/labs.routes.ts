@@ -80,6 +80,16 @@ labsRouter.get('/lab-orders/:id', requireAuth, async (req, res, next) => {
   }
 });
 
+labsRouter.post('/lab-orders/:id/claim', requireAuth, async (req, res, next) => {
+  try {
+    const { id } = idParam.parse(req.params);
+    const labOrder = await labsService.claimLabOrder(req.authUser!, id, req.requestId);
+    sendSuccess(res, { labOrder });
+  } catch (err) {
+    next(err);
+  }
+});
+
 labsRouter.post('/lab-orders/:id/collect', requireAuth, async (req, res, next) => {
   try {
     const { id } = idParam.parse(req.params);

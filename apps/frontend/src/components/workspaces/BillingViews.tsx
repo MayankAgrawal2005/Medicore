@@ -127,6 +127,21 @@ export function BillingNewInvoiceView() {
     queryKey: ['billing', 'pat-select'],
     queryFn: () => apiFetch<{ items: Array<{ id: string; mrn: string; firstName: string; lastName: string }> }>('/patients?limit=50')
   });
+  const billableVisits = useQuery({
+    queryKey: ['billing', 'billable-visits'],
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          patientId: string;
+          chiefComplaint: string;
+          endedAt: string | null;
+          patient: { id: string; mrn: string; firstName: string; lastName: string };
+          provider: { specialty: string; staff: { firstName: string; lastName: string } };
+          labOrders: Array<{ id: string; labTest: { name: string; priceCents: number } }>;
+        }>;
+      }>('/invoices/billable-visits')
+  });
 
   const activePat = patientId || patients.data?.items[0]?.id || '';
 
@@ -148,19 +163,58 @@ export function BillingNewInvoiceView() {
   });
 
   return (
-    <div className="max-w-lg">
-      <PageHeader title="Create Synthetic Invoice (INR)" />
-      {msg && <p className="mb-4 rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
-      <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-        <select value={activePat} onChange={(e) => setPatientId(e.target.value)} className="w-full rounded border border-slate-300 px-3 py-2 text-sm">
-          {(patients.data?.items ?? []).map((p) => (
-            <option key={p.id} value={p.id}>{p.firstName} {p.lastName} ({p.mrn})</option>
-          ))}
-        </select>
-        <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Line item description" className="w-full rounded border border-slate-300 px-3 py-2 text-sm" />
-        <input type="number" min="1" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="Amount (INR)" className="w-full rounded border border-slate-300 px-3 py-2 text-sm" />
-        <button type="button" onClick={() => createMut.mutate()} className="rounded bg-teal-700 px-4 py-2 text-sm font-semibold text-white">
-          Create Draft Invoice
+    <div className="space-y-6">
+      <PageHeader title="Create Synthetic Invoice (INR)" subtitle="Select a completed consultation or enter billable charges manually." />
+      {msg && <p className="rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
+      {(billableVisits.data?.items ?? []).length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <h3 className="mb-3 text-sm font-semibold text-slate-800">Completed Consultations Ready for Billing</h3>
+          <div className="space-y-2">
+            {billableVisits.data!.items.slice(0, 6).map((v) => {
+              const labTotalRupees = v.labOrders.reduce((sum, l) => sum + l.labTest.priceCents, 0) / 100;
+              return (
+                <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
+                  <div>
+                    <span className="font-semibold">{v.patient.firstName} {v.patient.lastName} ({v.patient.mrn})</span>
+                    <span className="text-slate-500"> • Dr. {v.provider.staff.firstName} {v.provider.staff.lastName} • {v.chiefComplaint}</span>
+                    {v.labOrders.length > 0 && <span className="text-teal-700"> • {v.labOrders.length} lab order(s) (₹{labTotalRupees.toFixed(2)})</span>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPatientId(v.patientId);
+                      setDesc(`Consultation: ${v.chiefComplaint}${v.labOrders.length > 0 ? ` + ${v.labOrders.map((l) => l.labTest.name).join(', ')}` : ''}`);
+                      if (labTotalRupees > 0) setAmountRupees(String(labTotalRupees));
+                    }}
+                    className="rounded bg-blue-600 px-2.5 py-1 font-medium text-white hover:bg-blue-700"
+                  >
+                    Use Visit
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <div className="max-w-lg space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">Patient</label>
+          <select value={activePat} onChange={(e) => setPatientId(e.target.value)} className="w-full rounded border border-slate-300 px-3 py-2 text-sm">
+            {(patients.data?.items ?? []).map((p) => (
+              <option key={p.id} value={p.id}>{p.firstName} {p.lastName} ({p.mrn})</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">Service Description</label>
+          <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g., Cardiology Consultation & Lab Panel" className="w-full rounded border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">Amount (INR)</label>
+          <input type="number" min="1" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="Enter amount in INR" className="w-full rounded border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <button type="button" disabled={createMut.isPending || !activePat} onClick={() => createMut.mutate()} className="rounded bg-teal-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+          {createMut.isPending ? 'Creating...' : 'Create Draft Invoice'}
         </button>
       </div>
     </div>

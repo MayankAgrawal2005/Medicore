@@ -30,7 +30,7 @@ const CAPABILITIES = [
     icon: Stethoscope,
     title: 'Clinical Workflows',
     description:
-      'Structured consultation encounters, vital signs recording, diagnosis notes, and controlled prescription issuance.',
+      'Structured clinical consultations, vital signs recording, diagnosis notes, and controlled prescription issuance.',
     accent: 'from-indigo-500 to-blue-600'
   },
   {
@@ -158,7 +158,7 @@ export default function HomePage() {
                 <div className="mt-4 space-y-3">
                   {[
                     { title: 'Appointments & Waitlists', sub: 'Conflict-protected provider slots', color: 'bg-blue-500' },
-                    { title: 'Encounters, Vitals & Labs', sub: 'Controlled clinical lifecycle', color: 'bg-teal-500' },
+                    { title: 'Consultations, Vitals & Labs', sub: 'Controlled clinical lifecycle', color: 'bg-teal-500' },
                     { title: 'Simulated Billing & Analytics', sub: 'Invoices, payments & reporting', color: 'bg-cyan-500' }
                   ].map((row) => (
                     <div

@@ -12,13 +12,21 @@ import { auditService } from '../audit/audit.service';
 import { authorizationPolicy } from '../authorization/policy.service';
 
 export class LabsService {
+  private labTestsCache: { data: Awaited<ReturnType<PrismaClient['labTest']['findMany']>>; expiresAt: number } | null = null;
   constructor(private readonly prisma: PrismaClient = getPrisma()) {}
 
   async listLabTests() {
-    return this.prisma.labTest.findMany({
+    if (process.env.NODE_ENV !== 'test' && this.labTestsCache && this.labTestsCache.expiresAt > Date.now()) {
+      return this.labTestsCache.data;
+    }
+    const items = await this.prisma.labTest.findMany({
       where: { isActive: true },
       orderBy: { name: 'asc' }
     });
+    if (process.env.NODE_ENV !== 'test') {
+      this.labTestsCache = { data: items, expiresAt: Date.now() + 60_000 };
+    }
+    return items;
   }
 
   async listLabOrders(actor: AuthenticatedUser, page: number, limit: number, status?: LabOrderStatus) {
@@ -46,6 +54,8 @@ export class LabsService {
         include: {
           labTest: true,
           patient: { select: { id: true, mrn: true, firstName: true, lastName: true } },
+          orderedByProvider: { select: { id: true, staff: { select: { firstName: true, lastName: true } } } },
+          assignedToStaff: { select: { id: true, firstName: true, lastName: true } },
           results: {
             where: actor.role === UserRole.PATIENT ? { publishedAt: { not: null } } : undefined
           }
@@ -130,6 +140,33 @@ export class LabsService {
       );
       return order;
     });
+  }
+
+  async claimLabOrder(actor: AuthenticatedUser, id: string, requestId: string) {
+    if (actor.role !== UserRole.LAB_TECHNICIAN || !actor.staffId) {
+      throw new ForbiddenError('Only lab technicians can claim lab orders');
+    }
+    const result = await this.prisma.labOrder.updateMany({
+      where: {
+        id,
+        status: { in: [LabOrderStatus.ORDERED, LabOrderStatus.COLLECTED] },
+        OR: [{ assignedToStaffId: null }, { assignedToStaffId: actor.staffId }]
+      },
+      data: { assignedToStaffId: actor.staffId }
+    });
+    if (result.count === 0) {
+      throw new ConflictError('Lab order is already claimed by another technician or cannot be claimed');
+    }
+    await auditService.record({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      action: 'LAB_ORDER_CLAIM',
+      resourceType: 'LAB_ORDER',
+      resourceId: id,
+      outcome: AuditOutcome.ALLOW,
+      requestId
+    });
+    return this.prisma.labOrder.findUniqueOrThrow({ where: { id } });
   }
 
   async collectSample(actor: AuthenticatedUser, id: string, requestId: string) {

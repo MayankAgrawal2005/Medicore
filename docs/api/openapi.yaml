@@ -861,3 +861,44 @@ paths:
         "200": { description: Webhook processed }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
+
+  /appointments/{id}/confirm:
+    post:
+      tags: [Appointments]
+      summary: Confirm a scheduled appointment (RECEPTIONIST or owning DOCTOR)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Appointment confirmed }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /encounters/{id}/claim-nurse:
+    post:
+      tags: [Encounters]
+      summary: Claim an open/in-progress consultation into the department nursing queue (NURSE)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Consultation claimed }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /lab-orders/{id}/claim:
+    post:
+      tags: [Labs]
+      summary: Atomically claim an unassigned lab order (LAB_TECHNICIAN)
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Lab order claimed }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /invoices/billable-visits:
+    get:
+      tags: [Billing]
+      summary: List completed consultations ready for billing (BILLING_OFFICER)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Completed consultations with lab order pricing }
+        "403": { $ref: "#/components/responses/Forbidden" }

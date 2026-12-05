@@ -325,7 +325,7 @@ export function AdminStaffView() {
 
   const createMut = useMutation({
     mutationFn: () =>
-      apiFetch<{ emailDelivered?: boolean }>('/staff', {
+      apiFetch<{ emailDelivered?: boolean; deliveryUncertain?: boolean; warning?: string }>('/staff', {
         method: 'POST',
         body: JSON.stringify({
           firstName,
@@ -354,14 +354,19 @@ export function AdminStaffView() {
       setLicenseNumber('');
       setSpecialty('');
       setMsg({
-        type: 'ok',
-        text: res.emailDelivered
+        type: res.deliveryUncertain || !res.emailDelivered ? 'err' : 'ok',
+        text: res.deliveryUncertain
+          ? (res.warning ?? 'Staff account is pending, but email delivery status is uncertain. Use Resend Invite.')
+          : res.emailDelivered
           ? 'Staff account created and activation email sent to inbox.'
           : 'Staff account created, but activation email delivery failed. Use Resend Invite.'
       });
       void qc.invalidateQueries({ queryKey: ['admin'] });
     },
-    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to create staff.' })
+    onError: (e) => {
+      setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to create staff.' });
+      void qc.invalidateQueries({ queryKey: ['admin'] });
+    }
   });
 
   const updateMut = useMutation({
@@ -394,11 +399,19 @@ export function AdminStaffView() {
   });
 
   const resendMut = useMutation({
-    mutationFn: (staffId: string) => apiFetch<{ emailDelivered: boolean }>(`/staff/${staffId}/resend-invite`, { method: 'POST', body: '{}' }),
+    mutationFn: (staffId: string) =>
+      apiFetch<{ emailDelivered: boolean; deliveryUncertain?: boolean; warning?: string }>(
+        `/staff/${staffId}/resend-invite`,
+        { method: 'POST', body: '{}' }
+      ),
     onSuccess: (res) => {
       setMsg({
         type: res.emailDelivered ? 'ok' : 'err',
-        text: res.emailDelivered ? 'Activation email resent successfully.' : 'Email delivery failed. Check SMTP/Mailpit configuration.'
+        text: res.deliveryUncertain
+          ? (res.warning ?? 'Email delivery status is uncertain. Account remains pending.')
+          : res.emailDelivered
+          ? 'Activation email resent successfully.'
+          : 'Email delivery failed. Check SMTP/Mailpit configuration.'
       });
       void qc.invalidateQueries({ queryKey: ['admin'] });
     },
@@ -602,7 +615,19 @@ export function AdminStaffView() {
                 <td className="px-4 py-3">
                   <StatusBadge status={s.inviteStatus ?? 'ACTIVE'} />
                 </td>
-                <td className="px-4 py-3"><StatusBadge status={s.isActive ? 'ACTIVE' : 'CANCELLED'} /></td>
+                <td className="px-4 py-3">
+                  <StatusBadge
+                    status={
+                      s.isActive
+                        ? 'ACTIVE'
+                        : ['PENDING_ACTIVATION', 'PENDING_INVITATION', 'DELIVERY_UNCERTAIN', 'EMAIL_FAILED'].includes(
+                            s.inviteStatus ?? ''
+                          )
+                        ? 'PENDING_ACTIVATION'
+                        : 'INACTIVE'
+                    }
+                  />
+                </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -628,13 +653,14 @@ export function AdminStaffView() {
                     >
                       {s.isActive ? 'Deactivate' : 'Activate'}
                     </button>
-                    {s.inviteStatus && s.inviteStatus !== 'ACTIVE' && (
+                    {s.inviteStatus && s.inviteStatus !== 'ACTIVE' && s.inviteStatus !== 'INACTIVE' && (
                       <button
                         type="button"
+                        disabled={resendMut.isPending}
                         onClick={() => resendMut.mutate(s.id)}
-                        className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-[#2563EB] hover:bg-blue-100"
+                        className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-[#2563EB] hover:bg-blue-100 disabled:opacity-50"
                       >
-                        Resend Invite
+                        {resendMut.isPending ? 'Sending...' : 'Resend Invite'}
                       </button>
                     )}
                   </div>
@@ -1021,7 +1047,7 @@ export function AdminIntegrationsView() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Integrations & Outbox Monitor"
+        title="Integration Activity"
         subtitle="External healthcare exchange and notification delivery status (no clinical payloads exposed)."
       />
       {msg && <p className="rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}

@@ -1,0 +1,91 @@
+services:
+  - type: web
+    name: medicore-backend
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm ci && npm --workspace=@medicore/shared run build && npm --workspace=@medicore/backend exec -- prisma generate && npm --workspace=@medicore/backend run build
+    startCommand: node apps/backend/dist/server.js
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ENABLE_EMBEDDED_WORKER
+        value: "true"
+      - key: EMAIL_EXTERNAL_ENABLED
+        value: "false"
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: DATABASE_SSL_CA_PATH
+        value: ./certs/prod-ca-2021.crt
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: ANALYTICS_SERVICE_URL
+        sync: false
+      - key: FHIR_BASE_URL
+        sync: false
+      - key: SMS_SANDBOX_URL
+        sync: false
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+      - key: FHIR_SERVICE_TOKEN
+        sync: false
+      - key: SMS_SANDBOX_TOKEN
+        sync: false
+      - key: WEBHOOK_SIGNING_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+
+  - type: web
+    name: medicore-analytics
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: services/analytics
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: INTERNAL_SERVICE_TOKEN
+        sync: false
+
+  - type: web
+    name: medicore-fhir-mock
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: services/fhir-mock
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: FHIR_SERVICE_TOKEN
+        sync: false
+
+  - type: web
+    name: medicore-sms-sandbox
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: services/sms-sandbox
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: SMS_SANDBOX_TOKEN
+        sync: false

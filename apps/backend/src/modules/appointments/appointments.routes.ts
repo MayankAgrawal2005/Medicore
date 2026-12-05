@@ -71,6 +71,16 @@ appointmentsRouter.get('/:id', requireAuth, async (req, res, next) => {
   }
 });
 
+appointmentsRouter.post('/:id/confirm', requireAuth, async (req, res, next) => {
+  try {
+    const { id } = idParam.parse(req.params);
+    const appointment = await appointmentsService.confirmAppointment(req.authUser!, id, req.requestId);
+    sendSuccess(res, { appointment });
+  } catch (err) {
+    next(err);
+  }
+});
+
 appointmentsRouter.post('/:id/cancel', requireAuth, async (req, res, next) => {
   try {
     const { id } = idParam.parse(req.params);

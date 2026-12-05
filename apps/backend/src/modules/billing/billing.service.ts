@@ -35,6 +35,29 @@ export class BillingService {
     return { paidCents, balanceCents: Math.max(0, totalCents - paidCents) };
   }
 
+  async listBillableVisits(actor: AuthenticatedUser) {
+    if (actor.role !== UserRole.BILLING_OFFICER) {
+      throw new ForbiddenError('Only billing officers can view billable visits');
+    }
+    return this.prisma.encounter.findMany({
+      where: { status: 'COMPLETED' },
+      orderBy: { endedAt: 'desc' },
+      take: 30,
+      select: {
+        id: true,
+        patientId: true,
+        chiefComplaint: true,
+        endedAt: true,
+        patient: { select: { id: true, mrn: true, firstName: true, lastName: true } },
+        provider: { select: { id: true, specialty: true, staff: { select: { firstName: true, lastName: true } } } },
+        labOrders: {
+          where: { status: { not: 'CANCELLED' } },
+          select: { id: true, status: true, labTest: { select: { name: true, priceCents: true } } }
+        }
+      }
+    });
+  }
+
   async listInvoices(actor: AuthenticatedUser, page: number, limit: number, status?: InvoiceStatus) {
     const skip = (page - 1) * limit;
     const where: Prisma.InvoiceWhereInput = {};

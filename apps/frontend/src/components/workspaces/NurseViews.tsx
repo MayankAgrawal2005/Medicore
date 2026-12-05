@@ -36,7 +36,7 @@ export function NurseOverview() {
       <div className="grid gap-4 sm:grid-cols-3">
         <MetricCard label="Assigned Patients" value={patients.data?.pagination.total ?? 0} />
         <MetricCard label="Assigned Appointments" value={appts.data?.pagination.total ?? 0} />
-        <MetricCard label="Active Encounters" value={encounters.data?.pagination.total ?? 0} />
+        <MetricCard label="Active Consultations" value={encounters.data?.pagination.total ?? 0} />
       </div>
     </div>
   );
@@ -110,13 +110,25 @@ export function NurseVitalsView() {
           id: string;
           status: string;
           chiefComplaint: string;
-          patient: { firstName: string; lastName: string };
+          patient: { firstName: string; lastName: string; mrn?: string; careAssignments?: Array<{ id: string }> };
+          appointment?: { startAt: string; reason: string } | null;
           vitals: Array<{ id: string; temperatureCelsius?: number; systolicBp?: number; diastolicBp?: number; heartRateBpm?: number; spo2Percent?: number }>;
         }>;
       }>('/encounters?limit=50')
   });
 
-  const activeEnc = encId || encounters.data?.items.find((e) => e.status !== 'COMPLETED')?.id || encounters.data?.items[0]?.id || '';
+  const claimedEncounters = (encounters.data?.items ?? []).filter((e) => (e.patient.careAssignments?.length ?? 0) > 0);
+  const activeEnc = encId || claimedEncounters.find((e) => e.status !== 'COMPLETED')?.id || claimedEncounters[0]?.id || '';
+
+  const claimMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/encounters/${id}/claim-nurse`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: (_res, id) => {
+      setEncId(id);
+      setMsg('Consultation claimed into your nursing queue.');
+      void qc.invalidateQueries({ queryKey: ['nurse'] });
+    },
+    onError: (e) => setMsg(e instanceof ApiError ? e.message : 'Failed to claim consultation')
+  });
 
   const vitalsMut = useMutation({
     mutationFn: () =>
@@ -131,7 +143,7 @@ export function NurseVitalsView() {
         })
       }),
     onSuccess: () => {
-      setMsg('Synthetic vitals recorded.');
+      setMsg('Patient vitals recorded and shared with the consulting doctor.');
       void qc.invalidateQueries({ queryKey: ['nurse', 'encounters-list'] });
     },
     onError: (e) => setMsg(e instanceof ApiError ? e.message : 'Failed to record vitals')
@@ -141,39 +153,67 @@ export function NurseVitalsView() {
 
   return (
     <div>
-      <PageHeader title="Record Patient Vitals" subtitle="Permitted nursing care operations only." />
+      <PageHeader title="Nursing Work Queue & Vitals" subtitle="Claim department consultations and record patient vitals." />
       {msg && <p className="mb-4 rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
 
-      <div className="mb-6 grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-6">
-        <select value={activeEnc} onChange={(e) => setEncId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 px-2 py-2 text-xs">
-          {(encounters.data?.items ?? []).map((e) => (
-            <option key={e.id} value={e.id}>{e.patient.firstName} — {e.chiefComplaint} ({e.status})</option>
-          ))}
-        </select>
-        <input value={temp} onChange={(e) => setTemp(e.target.value)} placeholder="Temp °C" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-        <input value={sys} onChange={(e) => setSys(e.target.value)} placeholder="Sys BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-        <input value={dia} onChange={(e) => setDia(e.target.value)} placeholder="Dia BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-        <input value={hr} onChange={(e) => setHr(e.target.value)} placeholder="HR bpm" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-        <input value={spo2} onChange={(e) => setSpo2(e.target.value)} placeholder="SpO2 %" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-        <button type="button" onClick={() => vitalsMut.mutate()} className="rounded bg-teal-700 px-3 py-2 text-xs font-semibold text-white">
-          Record Vitals
-        </button>
-      </div>
+      {claimedEncounters.length === 0 ? (
+        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          Claim a checked-in consultation below to record patient vitals.
+        </div>
+      ) : (
+        <div className="mb-6 grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-6">
+          <select value={activeEnc} onChange={(e) => setEncId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 px-2 py-2 text-xs">
+            {claimedEncounters.map((e) => (
+              <option key={e.id} value={e.id}>{e.patient.firstName} {e.patient.lastName} — {e.chiefComplaint} ({e.status})</option>
+            ))}
+          </select>
+          <input value={temp} onChange={(e) => setTemp(e.target.value)} placeholder="Temp °C" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+          <input value={sys} onChange={(e) => setSys(e.target.value)} placeholder="Sys BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+          <input value={dia} onChange={(e) => setDia(e.target.value)} placeholder="Dia BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+          <input value={hr} onChange={(e) => setHr(e.target.value)} placeholder="HR bpm" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+          <input value={spo2} onChange={(e) => setSpo2(e.target.value)} placeholder="SpO2 %" className="rounded border border-slate-300 px-2 py-2 text-xs" />
+          <button type="button" disabled={vitalsMut.isPending || !activeEnc} onClick={() => vitalsMut.mutate()} className="rounded bg-teal-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+            {vitalsMut.isPending ? 'Saving...' : 'Record Vitals'}
+          </button>
+        </div>
+      )}
 
       <div className="space-y-3">
-        {(encounters.data?.items ?? []).map((e) => (
-          <div key={e.id} className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between">
-              <p className="font-semibold">{e.patient.firstName} {e.patient.lastName} — {e.chiefComplaint}</p>
-              <StatusBadge status={e.status} />
+        {(encounters.data?.items ?? []).map((e) => {
+          const isClaimed = (e.patient.careAssignments?.length ?? 0) > 0;
+          return (
+            <div key={e.id} className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold">{e.patient.firstName} {e.patient.lastName} {e.patient.mrn ? `(${e.patient.mrn})` : ''} — {e.chiefComplaint}</p>
+                  {e.appointment && (
+                    <p className="text-xs text-slate-500">
+                      Appointment: {new Date(e.appointment.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={e.status} />
+                  {!isClaimed && (e.status === 'OPEN' || e.status === 'IN_PROGRESS') && (
+                    <button
+                      type="button"
+                      disabled={claimMut.isPending}
+                      onClick={() => claimMut.mutate(e.id)}
+                      className="rounded bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      Claim Consultation
+                    </button>
+                  )}
+                </div>
+              </div>
+              {e.vitals.length > 0 && (
+                <p className="mt-2 text-xs text-slate-600">
+                  Latest: Temp {e.vitals[0].temperatureCelsius ?? '—'}°C • BP {e.vitals[0].systolicBp ?? '—'}/{e.vitals[0].diastolicBp ?? '—'} • HR {e.vitals[0].heartRateBpm ?? '—'} bpm • SpO2 {e.vitals[0].spo2Percent ?? '—'}%
+                </p>
+              )}
             </div>
-            {e.vitals.length > 0 && (
-              <p className="mt-2 text-xs text-slate-600">
-                Latest: Temp {e.vitals[0].temperatureCelsius ?? '—'}°C • BP {e.vitals[0].systolicBp ?? '—'}/{e.vitals[0].diastolicBp ?? '—'} • HR {e.vitals[0].heartRateBpm ?? '—'} bpm • SpO2 {e.vitals[0].spo2Percent ?? '—'}%
-              </p>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

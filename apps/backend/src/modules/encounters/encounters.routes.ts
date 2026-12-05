@@ -39,6 +39,7 @@ const diagnosisSchema = z
   .strict();
 
 const notesSchema = z.object({ clinicalNotes: z.string().min(1).max(4000) }).strict();
+const completeSchema = z.object({ clinicalNotes: z.string().max(4000).optional() }).strict();
 const idParam = z.object({ id: z.string().uuid() });
 
 export const encountersRouter = Router();
@@ -68,6 +69,16 @@ encountersRouter.get('/:id', requireAuth, async (req, res, next) => {
     const { id } = idParam.parse(req.params);
     const encounter = await encountersService.getEncounterById(req.authUser!, id, req.requestId);
     sendSuccess(res, { encounter });
+  } catch (err) {
+    next(err);
+  }
+});
+
+encountersRouter.post('/:id/claim-nurse', requireAuth, async (req, res, next) => {
+  try {
+    const { id } = idParam.parse(req.params);
+    const result = await encountersService.claimNurseEncounter(req.authUser!, id, req.requestId);
+    sendSuccess(res, result);
   } catch (err) {
     next(err);
   }
@@ -119,7 +130,13 @@ encountersRouter.patch('/:id/notes', requireAuth, async (req, res, next) => {
 encountersRouter.post('/:id/complete', requireAuth, async (req, res, next) => {
   try {
     const { id } = idParam.parse(req.params);
-    const encounter = await encountersService.completeEncounter(req.authUser!, id, req.requestId);
+    const body = completeSchema.parse(req.body ?? {});
+    const encounter = await encountersService.completeEncounter(
+      req.authUser!,
+      id,
+      req.requestId,
+      body.clinicalNotes
+    );
     sendSuccess(res, { encounter });
   } catch (err) {
     next(err);

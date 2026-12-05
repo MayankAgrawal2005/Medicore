@@ -452,4 +452,323 @@ describe('UAT New-Account Complete Workflow, Staff Invites & Profile Regressions
     expect(JSON.stringify(audits.body.data.items)).not.toContain('DocPassword!2026');
     expect(JSON.stringify(audits.body.data.items)).not.toContain(freshDocToken);
   });
+
+  it('keeps pending invited doctor inactive and hidden from providers until activation, and blocks deactivated tokens', async () => {
+    const adminSess = await loginAs('admin.uat@medicore.example', adminPw);
+    expect(adminSess.status).toBe(200);
+    const dept = await prisma.department.findFirstOrThrow();
+
+    const createRes = await request(app)
+      .post('/api/v1/staff')
+      .set('Cookie', adminSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({
+        email: 'pending.doc@medicore.example',
+        role: UserRole.DOCTOR,
+        departmentId: dept.id,
+        employeeCode: 'EMP-PEND-1',
+        firstName: 'Pending',
+        lastName: 'Doctor',
+        licenseNumber: 'LIC-PEND-1',
+        specialty: 'Neurology'
+      });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.data.user.isActive).toBe(false);
+    expect(createRes.body.data.staff.isActive).toBe(false);
+    expect(createRes.body.data.staff.inviteStatus).toBe('PENDING_ACTIVATION');
+
+    const providersBefore = await request(app).get('/api/v1/providers?limit=100').set('Cookie', adminSess.cookieHeader);
+    expect(providersBefore.status).toBe(200);
+    expect(
+      providersBefore.body.data.items.some((p: { staff: { id: string } }) => p.staff.id === createRes.body.data.staff.id)
+    ).toBe(false);
+
+    const pendingLogin = await loginAs('pending.doc@medicore.example', 'AnyPassword!2026');
+    expect(pendingLogin.status).toBe(401);
+
+    const token = extractTokenForEmail('pending.doc@medicore.example');
+    const actRes = await request(app)
+      .post('/api/v1/auth/activate-staff')
+      .set('Cookie', [`${CSRF_COOKIE_NAME}=${adminSess.csrfToken}`])
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({ token, password: 'PendingDocPassword!2026' });
+    expect(actRes.status).toBe(200);
+
+    const providersAfter = await request(app).get('/api/v1/providers?limit=100').set('Cookie', adminSess.cookieHeader);
+    expect(
+      providersAfter.body.data.items.some((p: { staff: { id: string } }) => p.staff.id === createRes.body.data.staff.id)
+    ).toBe(true);
+
+    const activeLogin = await loginAs('pending.doc@medicore.example', 'PendingDocPassword!2026');
+    expect(activeLogin.status).toBe(200);
+
+    // Deactivate another pending staff and verify stale activation token cannot reactivate
+    const createNurse = await request(app)
+      .post('/api/v1/staff')
+      .set('Cookie', adminSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({
+        email: 'deact.nurse@medicore.example',
+        role: UserRole.NURSE,
+        departmentId: dept.id,
+        employeeCode: 'EMP-DEACT-1',
+        firstName: 'Deact',
+        lastName: 'Nurse'
+      });
+    expect(createNurse.status).toBe(201);
+    const nurseToken = extractTokenForEmail('deact.nurse@medicore.example');
+
+    const deactRes = await request(app)
+      .patch(`/api/v1/staff/${createNurse.body.data.staff.id}`)
+      .set('Cookie', adminSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({ isActive: false });
+    expect(deactRes.status).toBe(200);
+
+    const staleActivate = await request(app)
+      .post('/api/v1/auth/activate-staff')
+      .set('Cookie', [`${CSRF_COOKIE_NAME}=${adminSess.csrfToken}`])
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({ token: nurseToken, password: 'NursePassword!2026' });
+    expect(staleActivate.status).toBe(401);
+  });
+
+  it('rolls back user, staff, provider, and token on definitive SMTP failures and allows clean retry', async () => {
+    const adminSess = await loginAs('admin.uat@medicore.example', adminPw);
+    const dept = await prisma.department.findFirstOrThrow();
+
+    // Case 1: SMTP connection refused (unused port)
+    process.env.SMTP_HOST = '127.0.0.1';
+    process.env.SMTP_PORT = '12099';
+    process.env.SMTP_SECURE = 'false';
+    resetEnvCache();
+
+    const failConnRes = await request(app)
+      .post('/api/v1/staff')
+      .set('Cookie', adminSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({
+        email: 'rollback.doc@medicore.example',
+        role: UserRole.DOCTOR,
+        departmentId: dept.id,
+        employeeCode: 'EMP-RB-1',
+        firstName: 'Rollback',
+        lastName: 'Doctor',
+        licenseNumber: 'LIC-RB-1',
+        specialty: 'Cardiology'
+      });
+    expect(failConnRes.status).toBe(503);
+    expect(failConnRes.body.error.message).toContain('rolled back');
+
+    expect(await prisma.user.findUnique({ where: { email: 'rollback.doc@medicore.example' } })).toBeNull();
+    expect(await prisma.staff.findUnique({ where: { employeeCode: 'EMP-RB-1' } })).toBeNull();
+    expect(await prisma.provider.findUnique({ where: { licenseNumber: 'LIC-RB-1' } })).toBeNull();
+
+    // Case 2: External SMTP disabled
+    process.env.SMTP_HOST = 'smtp.gmail.com';
+    process.env.SMTP_PORT = '465';
+    process.env.SMTP_SECURE = 'true';
+    process.env.EMAIL_EXTERNAL_ENABLED = 'false';
+    resetEnvCache();
+
+    const failExtRes = await request(app)
+      .post('/api/v1/staff')
+      .set('Cookie', adminSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({
+        email: 'rollback.doc@medicore.example',
+        role: UserRole.DOCTOR,
+        departmentId: dept.id,
+        employeeCode: 'EMP-RB-1',
+        firstName: 'Rollback',
+        lastName: 'Doctor',
+        licenseNumber: 'LIC-RB-1',
+        specialty: 'Cardiology'
+      });
+    expect(failExtRes.status).toBe(503);
+    expect(await prisma.user.findUnique({ where: { email: 'rollback.doc@medicore.example' } })).toBeNull();
+
+    // Case 3: Restore working SMTP and retry with exact same email/employeeCode/licenseNumber
+    process.env.SMTP_HOST = '127.0.0.1';
+    process.env.SMTP_PORT = '12025';
+    process.env.SMTP_SECURE = 'false';
+    resetEnvCache();
+
+    const retryRes = await request(app)
+      .post('/api/v1/staff')
+      .set('Cookie', adminSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({
+        email: 'rollback.doc@medicore.example',
+        role: UserRole.DOCTOR,
+        departmentId: dept.id,
+        employeeCode: 'EMP-RB-1',
+        firstName: 'Rollback',
+        lastName: 'Doctor',
+        licenseNumber: 'LIC-RB-1',
+        specialty: 'Cardiology'
+      });
+    expect(retryRes.status).toBe(201);
+    expect(retryRes.body.data.emailDelivered).toBe(true);
+
+    const rollbackAudit = await prisma.auditLog.findFirst({
+      where: { action: 'STAFF_CREATE_ROLLED_BACK' }
+    });
+    expect(rollbackAudit).not.toBeNull();
+  });
+
+  it('enforces check-in window, auto-assigns consulting doctor without replacing primary, supports nurse/lab claims and billable visits', async () => {
+    const adminSess = await loginAs('admin.uat@medicore.example', adminPw);
+    const docUser = await prisma.user.findUniqueOrThrow({ where: { email: 'new.doc@medicore.example' }, include: { staff: { include: { provider: true } } } });
+    const nurseUser = await prisma.user.findUniqueOrThrow({ where: { email: 'new.nurse@medicore.example' }, include: { staff: true } });
+    const recSess = await loginAs('new.rec@medicore.example', 'RecPass!2026');
+    const patient = await prisma.patient.findFirstOrThrow({ include: { user: { select: { email: true } } } });
+    const patSess = await loginAs(patient.user.email, 'PatientUat!2026');
+    const bilSess = await loginAs('new.bill@medicore.example', 'BillPass!2026');
+    const labSess = await loginAs('new.lab@medicore.example', 'LabPass!2026');
+
+    // Create a second specialist doctor in the same department with availability every day
+    const doc2Res = await request(app)
+      .post('/api/v1/staff')
+      .set('Cookie', adminSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, adminSess.csrfToken)
+      .send({
+        email: 'specialist.doc@medicore.example',
+        password: 'SpecDocPassword!2026',
+        role: UserRole.DOCTOR,
+        departmentId: nurseUser.staff!.departmentId,
+        employeeCode: 'EMP-SPEC-2',
+        firstName: 'Specialist',
+        lastName: 'Doctor',
+        licenseNumber: 'LIC-SPEC-2',
+        specialty: 'Neurology'
+      });
+    expect(doc2Res.status).toBe(201);
+    const specProvId = doc2Res.body.data.provider.id;
+    const specStaffId = doc2Res.body.data.staff.id;
+    const specSess = await loginAs('specialist.doc@medicore.example', 'SpecDocPassword!2026');
+
+    // Add availability for every day of week for specialist
+    for (let dow = 0; dow <= 6; dow++) {
+      await request(app)
+        .post(`/api/v1/providers/${specProvId}/availability`)
+        .set('Cookie', specSess.cookieHeader)
+        .set(CSRF_HEADER_NAME, specSess.csrfToken)
+        .send({ dayOfWeek: dow, startTime: '00:00', endTime: '23:59', timezone: 'UTC' });
+    }
+
+    // 1. Far-future appointment check-in is blocked when ENFORCE_CHECKIN_WINDOW='true'
+    const farStart = new Date(Date.now() + 60 * 24 * 3600 * 1000).toISOString();
+    const farEnd = new Date(Date.now() + 60 * 24 * 3600 * 1000 + 30 * 60 * 1000).toISOString();
+    const farBook = await request(app)
+      .post('/api/v1/appointments')
+      .set('Cookie', patSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, patSess.csrfToken)
+      .send({ providerId: specProvId, startAt: farStart, endAt: farEnd, reason: 'Future specialist visit' });
+    expect(farBook.status).toBe(201);
+
+    const confirmFar = await request(app)
+      .post(`/api/v1/appointments/${farBook.body.data.appointment.id}/confirm`)
+      .set('Cookie', recSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, recSess.csrfToken)
+      .send({});
+    expect(confirmFar.status).toBe(200);
+    expect(confirmFar.body.data.appointment.status).toBe('CONFIRMED');
+
+    process.env.ENFORCE_CHECKIN_WINDOW = 'true';
+    const farCheckIn = await request(app)
+      .post(`/api/v1/appointments/${farBook.body.data.appointment.id}/check-in`)
+      .set('Cookie', recSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, recSess.csrfToken)
+      .send({});
+    expect(farCheckIn.status).toBe(409);
+
+    // 2. Near-now appointment check-in succeeds, auto-creates CONSULTING_DOCTOR + OPEN encounter, preserves PRIMARY_DOCTOR
+    const nearStart = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+    const nearEnd = new Date(Date.now() + 35 * 60 * 1000).toISOString();
+    const nearBook = await request(app)
+      .post('/api/v1/appointments')
+      .set('Cookie', patSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, patSess.csrfToken)
+      .send({ providerId: specProvId, startAt: nearStart, endAt: nearEnd, reason: 'Same-day specialist consult' });
+    expect(nearBook.status).toBe(201);
+    const nearApptId = nearBook.body.data.appointment.id;
+
+    const nearCheckIn = await request(app)
+      .post(`/api/v1/appointments/${nearApptId}/check-in`)
+      .set('Cookie', recSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, recSess.csrfToken)
+      .send({});
+    delete process.env.ENFORCE_CHECKIN_WINDOW;
+    expect(nearCheckIn.status).toBe(200);
+    const autoEncId = nearCheckIn.body.data.appointment.encounter?.id;
+    expect(autoEncId).toBeDefined();
+
+    // Primary doctor assignment for new.doc is preserved AND specialist got CONSULTING_DOCTOR
+    const primaryCa = await prisma.careAssignment.findFirst({
+      where: { patientId: patient.id, staffId: docUser.staff!.id, role: 'PRIMARY_DOCTOR', isActive: true }
+    });
+    const consultingCa = await prisma.careAssignment.findFirst({
+      where: { patientId: patient.id, staffId: specStaffId, role: 'CONSULTING_DOCTOR', isActive: true }
+    });
+    expect(primaryCa).not.toBeNull();
+    expect(consultingCa).not.toBeNull();
+
+    // Nurse queue claim
+    const nurseSess = await loginAs('new.nurse@medicore.example', 'NursePass!2026');
+    await prisma.careAssignment.updateMany({
+      where: { patientId: patient.id, staffId: nurseUser.staff!.id },
+      data: { isActive: false }
+    });
+    const claimNurse = await request(app)
+      .post(`/api/v1/encounters/${autoEncId}/claim-nurse`)
+      .set('Cookie', nurseSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, nurseSess.csrfToken)
+      .send({});
+    expect(claimNurse.status).toBe(200);
+
+    // Patient explicitly grants FULL_CARE consent to the specialist (check-in never auto-grants consent)
+    const specConsent = await request(app)
+      .post('/api/v1/consents')
+      .set('Cookie', patSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, patSess.csrfToken)
+      .send({ granteeStaffId: specStaffId, scope: ConsentScope.FULL_CARE, purpose: 'Specialist consultation' });
+    expect(specConsent.status).toBe(201);
+
+    // Specialist starts, orders lab, lab claims, specialist completes
+    await request(app).post(`/api/v1/encounters/${autoEncId}/start`).set('Cookie', specSess.cookieHeader).set(CSRF_HEADER_NAME, specSess.csrfToken).send({});
+    const labTest = await prisma.labTest.findFirstOrThrow();
+    const orderRes = await request(app)
+      .post('/api/v1/lab-orders')
+      .set('Cookie', specSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, specSess.csrfToken)
+      .send({ encounterId: autoEncId, labTestId: labTest.id, priority: 'ROUTINE' });
+    expect(orderRes.status).toBe(201);
+
+    const claimLab = await request(app)
+      .post(`/api/v1/lab-orders/${orderRes.body.data.labOrder.id}/claim`)
+      .set('Cookie', labSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, labSess.csrfToken)
+      .send({});
+    expect(claimLab.status).toBe(200);
+
+    const completeSpec = await request(app)
+      .post(`/api/v1/encounters/${autoEncId}/complete`)
+      .set('Cookie', specSess.cookieHeader)
+      .set(CSRF_HEADER_NAME, specSess.csrfToken)
+      .send({ clinicalNotes: 'Specialist consultation completed' });
+    expect(completeSpec.status).toBe(200);
+
+    // Consulting assignment preserved because lab order is still pending!
+    const stillActiveCa = await prisma.careAssignment.findFirst({
+      where: { patientId: patient.id, staffId: specStaffId, role: 'CONSULTING_DOCTOR', isActive: true }
+    });
+    expect(stillActiveCa).not.toBeNull();
+
+    // Billing officer sees completed visit
+    const billable = await request(app).get('/api/v1/invoices/billable-visits').set('Cookie', bilSess.cookieHeader);
+    expect(billable.status).toBe(200);
+    expect(billable.body.data.items.some((v: { id: string }) => v.id === autoEncId)).toBe(true);
+  });
 });
