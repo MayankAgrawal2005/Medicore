@@ -65,10 +65,33 @@ export function PatientOverview() {
   );
 }
 
+const BLOOD_GROUP_OPTIONS = [
+  { value: 'A+', label: 'A+' },
+  { value: 'A-', label: 'A-' },
+  { value: 'B+', label: 'B+' },
+  { value: 'B-', label: 'B-' },
+  { value: 'AB+', label: 'AB+' },
+  { value: 'AB-', label: 'AB-' },
+  { value: 'O+', label: 'O+' },
+  { value: 'O-', label: 'O-' },
+  { value: 'UNKNOWN', label: 'Unknown / Not specified' }
+];
+
 export function PatientProfileView() {
   const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [gender, setGender] = useState<'FEMALE' | 'MALE' | 'OTHER'>('FEMALE');
+  const [address, setAddress] = useState('');
+  const [bloodGroup, setBloodGroup] = useState('UNKNOWN');
+  const [emergencyContactName, setEmergencyContactName] = useState('');
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
+  const [emergencyContactRelation, setEmergencyContactRelation] = useState('');
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['patient', 'me'],
     queryFn: () =>
@@ -80,65 +103,212 @@ export function PatientProfileView() {
           lastName: string;
           dateOfBirth: string;
           gender: string;
-          phone?: string;
-          bloodGroup?: string;
+          phone?: string | null;
+          address?: string | null;
+          bloodGroup?: string | null;
+          emergencyContactName?: string | null;
+          emergencyContactPhone?: string | null;
+          emergencyContactRelation?: string | null;
+          user?: { email: string };
         };
       }>('/patients/me')
   });
+
+  const startEditing = () => {
+    if (!data) return;
+    const p = data.patient;
+    setFirstName(p.firstName);
+    setLastName(p.lastName);
+    setPhone(p.phone ?? '');
+    setDateOfBirth(p.dateOfBirth.slice(0, 10));
+    setGender((p.gender as 'FEMALE' | 'MALE' | 'OTHER') || 'FEMALE');
+    setAddress(p.address ?? '');
+    setBloodGroup(p.bloodGroup ?? 'UNKNOWN');
+    setEmergencyContactName(p.emergencyContactName ?? '');
+    setEmergencyContactPhone(p.emergencyContactPhone ?? '');
+    setEmergencyContactRelation(p.emergencyContactRelation ?? '');
+    setMsg(null);
+    setEditing(true);
+  };
 
   const updateMut = useMutation({
     mutationFn: () =>
       apiFetch(`/patients/${data!.patient.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ phone: phone || undefined })
+        body: JSON.stringify({
+          firstName,
+          lastName,
+          phone: phone || undefined,
+          dateOfBirth: dateOfBirth || undefined,
+          gender,
+          address: address || undefined,
+          bloodGroup,
+          emergencyContactName: emergencyContactName || undefined,
+          emergencyContactPhone: emergencyContactPhone || undefined,
+          emergencyContactRelation: emergencyContactRelation || undefined
+        })
       }),
     onSuccess: () => {
-      setMsg('Profile updated.');
+      setEditing(false);
+      setMsg({ type: 'ok', text: 'Profile updated successfully.' });
       void qc.invalidateQueries({ queryKey: ['patient', 'me'] });
-    }
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to update profile.' })
   });
 
   if (isLoading) return <LoadingSkeleton rows={3} />;
   if (isError || !data) return <ErrorBanner message="Failed to load profile." onRetry={() => void refetch()} />;
+  const p = data.patient;
 
   return (
-    <div className="max-w-2xl">
-      <PageHeader title="My Patient Profile" subtitle={`MRN: ${data.patient.mrn}`} />
-      {msg && <p className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{msg}</p>}
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2 text-sm">
-          <div><span className="text-slate-500">Name:</span> <strong>{data.patient.firstName} {data.patient.lastName}</strong></div>
-          <div><span className="text-slate-500">Gender:</span> <strong>{data.patient.gender}</strong></div>
-          <div><span className="text-slate-500">DOB:</span> <strong>{data.patient.dateOfBirth.slice(0, 10)}</strong></div>
-          <div><span className="text-slate-500">Blood Group:</span> <strong>{data.patient.bloodGroup ?? '—'}</strong></div>
+    <div className="max-w-4xl space-y-6">
+      <PageHeader
+        title="My Patient Profile"
+        subtitle={`Medical Record Number: ${p.mrn}`}
+        action={
+          !editing ? (
+            <button type="button" onClick={startEditing} className="mc-btn-primary px-4 py-2 text-sm">
+              Edit Profile
+            </button>
+          ) : null
+        }
+      />
+
+      {msg && (
+        <div
+          role={msg.type === 'err' ? 'alert' : 'status'}
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            msg.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {msg.text}
         </div>
+      )}
+
+      {!editing ? (
+        <div className="grid gap-6">
+          <section className="mc-card p-6">
+            <h2 className="font-heading text-base font-semibold text-[#0F172A]">Personal Information</h2>
+            <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              <div><p className="text-xs text-[#64748B]">First Name</p><p className="font-medium">{p.firstName}</p></div>
+              <div><p className="text-xs text-[#64748B]">Last Name</p><p className="font-medium">{p.lastName}</p></div>
+              <div><p className="text-xs text-[#64748B]">Email</p><p className="font-medium">{p.user?.email ?? '—'}</p></div>
+              <div><p className="text-xs text-[#64748B]">Phone</p><p className="font-medium">{p.phone || '—'}</p></div>
+              <div><p className="text-xs text-[#64748B]">Date of Birth</p><p className="font-medium">{p.dateOfBirth.slice(0, 10)}</p></div>
+              <div><p className="text-xs text-[#64748B]">Gender</p><p className="font-medium">{p.gender}</p></div>
+              <div className="sm:col-span-2 lg:col-span-3"><p className="text-xs text-[#64748B]">Address</p><p className="font-medium">{p.address || '—'}</p></div>
+            </div>
+          </section>
+
+          <section className="mc-card p-6">
+            <h2 className="font-heading text-base font-semibold text-[#0F172A]">Health Profile</h2>
+            <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+              <div>
+                <p className="text-xs text-[#64748B]">Blood Group</p>
+                <p className="mt-0.5 font-semibold text-[#2563EB]">
+                  {BLOOD_GROUP_OPTIONS.find((b) => b.value === p.bloodGroup)?.label ?? p.bloodGroup ?? 'Unknown / Not specified'}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className="mc-card p-6">
+            <h2 className="font-heading text-base font-semibold text-[#0F172A]">Emergency Contact</h2>
+            <div className="mt-4 grid gap-4 text-sm sm:grid-cols-3">
+              <div><p className="text-xs text-[#64748B]">Contact Name</p><p className="font-medium">{p.emergencyContactName || '—'}</p></div>
+              <div><p className="text-xs text-[#64748B]">Contact Number</p><p className="font-medium">{p.emergencyContactPhone || '—'}</p></div>
+              <div><p className="text-xs text-[#64748B]">Relationship</p><p className="font-medium">{p.emergencyContactRelation || '—'}</p></div>
+            </div>
+          </section>
+        </div>
+      ) : (
         <form
           onSubmit={(e) => {
             e.preventDefault();
             updateMut.mutate();
           }}
-          className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-end"
+          className="space-y-6"
         >
-          <div className="flex-1">
-            <label htmlFor="patPhone" className="block text-xs font-medium text-slate-600">
-              Synthetic Contact Phone
-            </label>
-            <input
-              id="patPhone"
-              defaultValue={data.patient.phone ?? ''}
-              onChange={(e) => setPhone(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
+          <section className="mc-card p-6">
+            <h2 className="font-heading text-base font-semibold text-[#0F172A]">Personal Information</h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">First Name *</label>
+                <input required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">Last Name *</label>
+                <input required value={lastName} onChange={(e) => setLastName(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#64748B]">Email (Read-Only)</label>
+                <input disabled value={p.user?.email ?? ''} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] bg-slate-50 px-3 text-sm text-[#64748B]" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">Phone</label>
+                <input value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">Date of Birth *</label>
+                <input required type="date" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">Gender *</label>
+                <select value={gender} onChange={(e) => setGender(e.target.value as 'FEMALE' | 'MALE' | 'OTHER')} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm">
+                  <option value="FEMALE">Female</option>
+                  <option value="MALE">Male</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="block text-xs font-medium text-[#0F172A]">Address</label>
+                <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Synthetic street address" className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+            </div>
+          </section>
+
+          <section className="mc-card p-6">
+            <h2 className="font-heading text-base font-semibold text-[#0F172A]">Health Profile</h2>
+            <div className="mt-4 max-w-xs">
+              <label htmlFor="bloodGroupSelect" className="block text-xs font-medium text-[#0F172A]">Blood Group</label>
+              <select id="bloodGroupSelect" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm">
+                {BLOOD_GROUP_OPTIONS.map((b) => (
+                  <option key={b.value} value={b.value}>{b.label}</option>
+                ))}
+              </select>
+            </div>
+          </section>
+
+          <section className="mc-card p-6">
+            <h2 className="font-heading text-base font-semibold text-[#0F172A]">Emergency Contact</h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">Contact Name</label>
+                <input value={emergencyContactName} onChange={(e) => setEmergencyContactName(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">Contact Number</label>
+                <input value={emergencyContactPhone} onChange={(e) => setEmergencyContactPhone(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#0F172A]">Relationship</label>
+                <input value={emergencyContactRelation} onChange={(e) => setEmergencyContactRelation(e.target.value)} placeholder="Spouse / Parent / Sibling" className="mt-1 h-10 w-full rounded-xl border border-[#E2E8F0] px-3 text-sm" />
+              </div>
+            </div>
+          </section>
+
+          <div className="flex justify-end gap-3">
+            <button type="button" onClick={() => setEditing(false)} className="rounded-xl border border-[#E2E8F0] bg-white px-5 py-2.5 text-sm font-medium text-[#64748B]">
+              Cancel
+            </button>
+            <button type="submit" disabled={updateMut.isPending} className="mc-btn-primary px-5 py-2.5 text-sm">
+              {updateMut.isPending ? 'Saving Changes...' : 'Save Changes'}
+            </button>
           </div>
-          <button
-            type="submit"
-            disabled={updateMut.isPending}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-          >
-            {updateMut.isPending ? 'Saving...' : 'Save'}
-          </button>
         </form>
-      </div>
+      )}
     </div>
   );
 }

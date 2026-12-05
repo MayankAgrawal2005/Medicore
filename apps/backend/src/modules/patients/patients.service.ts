@@ -163,7 +163,18 @@ export class PatientsService {
   async updatePatientDemographics(
     actor: AuthenticatedUser,
     patientId: string,
-    input: { firstName?: string; lastName?: string; phone?: string; emergencyContactName?: string; bloodGroup?: string },
+    input: {
+      firstName?: string;
+      lastName?: string;
+      dateOfBirth?: string;
+      gender?: string;
+      phone?: string;
+      address?: string;
+      emergencyContactName?: string;
+      emergencyContactPhone?: string;
+      emergencyContactRelation?: string;
+      bloodGroup?: string;
+    },
     requestId: string
   ) {
     if (actor.role === UserRole.PATIENT) {
@@ -177,14 +188,27 @@ export class PatientsService {
     const existing = await this.prisma.patient.findUnique({ where: { id: patientId } });
     if (!existing) throw new NotFoundError('Patient not found');
 
+    let parsedDob: Date | undefined;
+    if (input.dateOfBirth) {
+      parsedDob = new Date(input.dateOfBirth);
+      if (Number.isNaN(parsedDob.getTime())) {
+        throw new BadRequestError('Invalid dateOfBirth');
+      }
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.patient.update({
         where: { id: patientId },
         data: {
           firstName: input.firstName?.trim(),
           lastName: input.lastName?.trim(),
+          dateOfBirth: parsedDob,
+          gender: input.gender,
           phone: input.phone?.trim(),
+          address: input.address?.trim(),
           emergencyContactName: input.emergencyContactName?.trim(),
+          emergencyContactPhone: input.emergencyContactPhone?.trim(),
+          emergencyContactRelation: input.emergencyContactRelation?.trim(),
           bloodGroup: input.bloodGroup?.trim()
         }
       });
@@ -220,11 +244,15 @@ export class PatientsService {
         dateOfBirth: true,
         gender: true,
         phone: true,
+        address: true,
         emergencyContactName: true,
+        emergencyContactPhone: true,
+        emergencyContactRelation: true,
         bloodGroup: true,
         isActive: true,
         createdAt: true,
-        updatedAt: true
+        updatedAt: true,
+        user: { select: { email: true } }
       }
     });
 

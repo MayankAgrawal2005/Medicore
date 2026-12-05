@@ -28,13 +28,20 @@ const registerByReceptionistSchema = z
   })
   .strict();
 
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN'] as const;
+
 const updateDemographicsSchema = z
   .object({
     firstName: z.string().min(1).max(100).optional(),
     lastName: z.string().min(1).max(100).optional(),
+    dateOfBirth: z.string().min(4).max(32).optional(),
+    gender: z.enum(['FEMALE', 'MALE', 'OTHER']).optional(),
     phone: z.string().max(32).optional(),
+    address: z.string().max(255).optional(),
     emergencyContactName: z.string().max(120).optional(),
-    bloodGroup: z.string().max(16).optional()
+    emergencyContactPhone: z.string().max(32).optional(),
+    emergencyContactRelation: z.string().max(64).optional(),
+    bloodGroup: z.enum(BLOOD_GROUPS).optional()
   })
   .strict();
 
