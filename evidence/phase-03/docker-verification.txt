@@ -1,0 +1,37 @@
+﻿=== DOCKER COMPOSE PS ===
+NAME                     IMAGE                   COMMAND                  SERVICE         CREATED              STATUS                        PORTS
+medicore-analytics       3medicore-analytics     "uvicorn app.main:ap…"   analytics       About a minute ago   Up About a minute (healthy)   127.0.0.1:8000->8000/tcp
+medicore-backend         3medicore-backend       "docker-entrypoint.s…"   backend         About a minute ago   Up 49 seconds (healthy)       127.0.0.1:4000->4000/tcp
+medicore-fhir-mock       3medicore-fhir-mock     "docker-entrypoint.s…"   fhir-mock       About a minute ago   Up About a minute (healthy)   127.0.0.1:8081->8081/tcp
+medicore-frontend        3medicore-frontend      "docker-entrypoint.s…"   frontend        About a minute ago   Up 38 seconds (healthy)       127.0.0.1:3000->3000/tcp
+medicore-mailpit         axllent/mailpit:v1.21   "/mailpit"               mailpit         About a minute ago   Up About a minute (healthy)   127.0.0.1:1025->1025/tcp, 127.0.0.1:8025->8025/tcp
+medicore-postgres-test   postgres:16-alpine      "docker-entrypoint.s…"   postgres-test   About a minute ago   Up About a minute (healthy)   127.0.0.1:5433->5432/tcp
+medicore-redis-local     redis:7-alpine          "docker-entrypoint.s…"   redis-local     About a minute ago   Up About a minute (healthy)   127.0.0.1:6379->6379/tcp
+medicore-sms-sandbox     3medicore-sms-sandbox   "docker-entrypoint.s…"   sms-sandbox     About a minute ago   Up About a minute (healthy)   127.0.0.1:8082->8082/tcp
+medicore-worker          3medicore-worker        "docker-entrypoint.s…"   worker          About a minute ago   Up 49 seconds (healthy)       4000/tcp
+
+=== NON-ROOT RUNTIME USERS ===
+medicore-backend -> uid=100(medicore) gid=101(medicore) groups=101(medicore)
+medicore-worker -> uid=100(medicore) gid=101(medicore) groups=101(medicore)
+medicore-frontend -> uid=100(nextjs) gid=101(nextjs) groups=101(nextjs)
+medicore-analytics -> uid=999(analytics) gid=999(analytics) groups=999(analytics)
+medicore-fhir-mock -> uid=1000(node) gid=1000(node) groups=1000(node)
+medicore-sms-sandbox -> uid=1000(node) gid=1000(node) groups=1000(node)
+
+=== NO BAKED SECRETS IN IMAGES ===
+3medicore-backend baked .env/.crt count = 0
+3medicore-frontend baked .env/.crt count = 0
+3medicore-analytics baked .env/.crt count = 0
+3medicore-fhir-mock baked .env/.crt count = 0
+3medicore-sms-sandbox baked .env/.crt count = 0
+
+=== CONTAINER HEALTH & LIVE ENDPOINTS ===
+http://127.0.0.1:4000/api/v1/health -> HTTP 200
+http://127.0.0.1:8000/health -> HTTP 200
+http://127.0.0.1:8081/health -> HTTP 200
+http://127.0.0.1:8082/health -> HTTP 200
+http://127.0.0.1:8025/api/v1/info -> HTTP 200
+http://127.0.0.1:3000/login -> HTTP 200
+
+=== WORKER LOGS ===
+{"level":"info","timestamp":"2026-12-05T10:18:13.862Z","message":"MediCore BullMQ worker started"}

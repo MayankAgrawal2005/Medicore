@@ -1,15 +1,16 @@
 # Integration Limitations & Phase Boundaries
 
-## Phase 01 Scope Boundaries
-- **Implemented in Phase 01:**
-  - Monorepo foundation (`apps/backend`, `apps/frontend`, `packages/shared`)
-  - Complete Assessment 03 PostgreSQL clinical schema, migrations, `btree_gist` overlap constraint, and synthetic seed
-  - Assessment 04 Express security foundation: Auth (register/login/refresh/logout/me), Argon2id, rotating refresh tokens with reuse detection, RBAC, record-level authorization, consent enforcement, append-only audit logging, CSRF/CORS/Helmet/rate limiting
-  - Minimal Next.js frontend shell with educational disclaimer
-- **Deferred to Future Phases (Not Implemented Yet):**
-  - Full role-based UI dashboards (Assessment 01 — Phase 02)
-  - Full hospital REST APIs for appointments, encounters, prescriptions, labs, billing (Assessments 02 & 07 — Phase 02)
-  - Python clinical processing & FastAPI analytics (Assessments 05 & 06 — Phase 03)
-  - Local FHIR R4 mock server, Mailpit email sandbox, SMS sandbox, Redis/BullMQ workers (Assessment 08 — Phase 03)
-  - Full Dockerfiles & production Caddy reverse proxy (Assessments 09 & 14 — Phases 03 & 05)
-  - OpenAPI/Postman docs & full CI/CD release pipeline (Assessments 11 & 13 — Phase 04)
+## Phase 03 Scope Boundaries
+- **Implemented through Phase 03 (Assessments 01–09):**
+  - Clinical relational database, `btree_gist` overlap exclusion, composite FKs, synthetic seeding (A03)
+  - Cookie/JWT auth, rotating refresh sessions, Argon2id, RBAC, record-level & consent-aware access, audit logging, CSRF/CORS/Helmet (A04)
+  - 7-role Next.js frontend (55 compiled routes including `/admin/analytics` and `/admin/integrations`) & full hospital REST/workflow APIs (A01, A02, A07)
+  - Python clinical data processing & benchmarking (`apps/analytics/`) (A05)
+  - FastAPI operational analytics microservice & Express `HOSPITAL_ADMIN`-only proxy with 503 outage isolation (A06)
+  - Local FHIR R4 mock server, Mailpit SMTP sandbox, local SMS sandbox, BullMQ/Redis workers, transactional `OutboxEvent`, HMAC-SHA256 webhooks (A08)
+  - Multi-stage non-root Dockerfiles and `docker-compose.yml` (`full` profile) with runtime-mounted Supabase CA certificate (A09)
+- **Known Limitations & Deferred to Phases 04–05 (Assessments 10–15):**
+  - All FHIR R4 exchanges, emails (Mailpit), and SMS messages target local synthetic sandboxes; zero external EHRs or real patient messaging.
+  - OpenAPI/Swagger specification & Postman collection (Assessment 13 — Phase 04).
+  - Full GitHub Actions multi-service CI/CD & privacy/workflow expansion (Assessments 10–12 — Phase 04).
+  - Caddy HTTPS reverse proxy & healthcare incident simulations (Assessments 14–15 — Phase 05).

@@ -59,6 +59,12 @@ Every clinical/patient endpoint enforces:
 - Appointment overlaps are prevented at the PostgreSQL level via a `btree_gist` `EXCLUDE USING gist` constraint.
 - Automated tests enforce a strict `TEST_DATABASE_URL` guard refusing to run destructive operations against non-test or Supabase hosts.
 
+## 9. Phase 03 Interservice & Container Security
+- **Internal Service Tokens:** FastAPI (`analytics`), `fhir-mock`, and `sms-sandbox` require `X-Internal-Service-Token` validated with constant-time `hmac.compare_digest` / `crypto.timingSafeEqual`.
+- **Payload Minimization:** Express analytics proxy sends only aggregated IDs, timestamps, statuses, department labels, birth year, and gender to FastAPI — never patient names, emails, or clinical notes.
+- **Webhook Verification:** `/api/v1/integrations/webhooks/delivery` verifies `X-Webhook-Signature` (HMAC-SHA256) and rejects replayed event IDs via `IdempotencyRecord`.
+- **Non-Root Containers:** All custom Docker images (`backend`, `worker`, `frontend`, `analytics`, `fhir-mock`, `sms-sandbox`) run as unprivileged non-root users on a private bridge network with `127.0.0.1`-bound host ports and runtime-mounted CA certificates.
+
 ## 9. Incident Reporting & Known Limitations
 - Phase 01 implements core auth, RBAC, consent, and audit foundations. Full workflow endpoints (appointments, encounters, prescriptions, labs, billing) are scheduled for Phase 02.
 - Audit log immutability at the DB-role level (revoking `UPDATE`/`DELETE` on `audit_logs` for the app runtime role) should be enforced in managed PostgreSQL role configuration during Phase 05 deployment hardening.
