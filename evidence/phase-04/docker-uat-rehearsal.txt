@@ -1,0 +1,23 @@
+﻿=== DOCKER FULL STACK PS ===
+NAME                     IMAGE                   COMMAND                  SERVICE         CREATED              STATUS                        PORTS
+medicore-analytics       3medicore-analytics     "uvicorn app.main:ap…"   analytics       About a minute ago   Up About a minute (healthy)   127.0.0.1:8000->8000/tcp
+medicore-backend         3medicore-backend       "docker-entrypoint.s…"   backend         About a minute ago   Up About a minute (healthy)   127.0.0.1:4000->4000/tcp
+medicore-fhir-mock       3medicore-fhir-mock     "docker-entrypoint.s…"   fhir-mock       About a minute ago   Up About a minute (healthy)   127.0.0.1:8081->8081/tcp
+medicore-mailpit         axllent/mailpit:v1.21   "/mailpit"               mailpit         About a minute ago   Up About a minute (healthy)   127.0.0.1:1025->1025/tcp, 127.0.0.1:8025->8025/tcp
+medicore-postgres-test   postgres:16-alpine      "docker-entrypoint.s…"   postgres-test   58 minutes ago       Up 58 minutes (healthy)       127.0.0.1:5433->5432/tcp
+medicore-redis-local     redis:7-alpine          "docker-entrypoint.s…"   redis-local     58 minutes ago       Up 58 minutes (healthy)       127.0.0.1:6379->6379/tcp
+medicore-sms-sandbox     3medicore-sms-sandbox   "docker-entrypoint.s…"   sms-sandbox     About a minute ago   Up About a minute (healthy)   127.0.0.1:8082->8082/tcp
+medicore-worker          3medicore-worker        "docker-entrypoint.s…"   worker          About a minute ago   Up About a minute (healthy)   4000/tcp
+
+=== SWAGGER UI & OPENAPI JSON ===
+GET /api/docs/ -> HTTP 200
+GET /api/docs/openapi.json -> HTTP 200
+
+=== 7 DEMO ACCOUNT LOGINS (WITH CSRF) ===
+patient.001@patient.example -> HTTP 200
+reception.diaz@medicore.example -> HTTP 200
+dr.patel@medicore.example -> HTTP 200
+nurse.kim@medicore.example -> HTTP 200
+lab.fischer@medicore.example -> HTTP 200
+billing.morgan@medicore.example -> HTTP 200
+admin.reed@medicore.example -> HTTP 200

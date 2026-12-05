@@ -1,0 +1,2 @@
+﻿OpenAPI version: 3.0.3 Paths: 60 Operations: 70
+Postman folders: 5 Env vars: 10

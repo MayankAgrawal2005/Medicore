@@ -1,0 +1,4 @@
+﻿DATABASE_URL sslmode: verify-full has_sslrootcert: true
+DIRECT_URL sslmode: verify-full has_sslrootcert: true
+Supabase anon/authenticated public table grants: 0
+Supabase applied migrations: 3 true
