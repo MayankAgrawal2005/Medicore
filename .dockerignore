@@ -2,7 +2,10 @@
 .git
 .gitignore
 *.md
-docs/
+docs/*
+!docs/api/
+docs/api/*
+!docs/api/openapi.yaml
 evidence/
 
 # Environment and secrets

@@ -10,6 +10,7 @@ RUN npm ci --workspace=@medicore/shared --workspace=@medicore/backend --include-
 
 COPY packages/shared packages/shared
 COPY apps/backend apps/backend
+COPY docs/api/openapi.yaml docs/api/openapi.yaml
 
 RUN npm --workspace=@medicore/shared run build \
  && npm --workspace=@medicore/backend exec -- prisma generate \
@@ -27,6 +28,7 @@ COPY --from=builder /app/packages/shared ./packages/shared
 COPY --from=builder /app/apps/backend/package.json ./apps/backend/package.json
 COPY --from=builder /app/apps/backend/dist ./apps/backend/dist
 COPY --from=builder /app/apps/backend/prisma ./apps/backend/prisma
+COPY --from=builder /app/docs/api/openapi.yaml ./docs/api/openapi.yaml
 
 USER medicore
 EXPOSE 4000

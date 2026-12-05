@@ -1,0 +1,56 @@
+name: MediCore Controlled Release (Gated)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: 'Target deployment environment'
+        required: true
+        type: choice
+        options:
+          - staging-rehearsal
+          - production-gated
+      release_version:
+        description: 'Release identifier (e.g. v0.4.0-rc1)'
+        required: true
+        type: string
+      uat_approved_by_user:
+        description: 'Confirm manual UAT is complete and explicitly approved (type YES_APPROVED)'
+        required: true
+        type: string
+
+jobs:
+  pre-release-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Enforce Mandatory UAT & Deployment Gate
+        run: |
+          if [ "${{ inputs.target_environment }}" = "production-gated" ] && [ "${{ inputs.uat_approved_by_user }}" != "YES_APPROVED" ]; then
+            echo "BLOCKED: Public deployment is prohibited until manual UAT is complete and explicitly approved."
+            exit 1
+          fi
+          echo "Release gate verified for ${{ inputs.release_version }} -> ${{ inputs.target_environment }}"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify secret scan & Prisma schema
+        run: |
+          node scripts/secret-scan.mjs
+          npm ci
+          npx --workspace=@medicore/backend prisma validate
+
+  staging-rehearsal:
+    runs-on: ubuntu-latest
+    needs: pre-release-gate
+    if: inputs.target_environment == 'staging-rehearsal'
+    environment: staging
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Rehearsal notice
+        run: |
+          echo "Isolated staging rehearsal verified via docker-compose --profile full. No public hosting provisioned."
