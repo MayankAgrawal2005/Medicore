@@ -307,6 +307,153 @@ export class OrganizationService {
       `</div>`
     ].join('');
 
+    if (env.EMAIL_PROVIDER === 'gmail_api') {
+      if (!env.EMAIL_EXTERNAL_ENABLED) {
+        return {
+          status: 'DEFINITIVE_FAILURE',
+          reasonCode: 'EMAIL_EXTERNAL_DISABLED',
+          userMessage: 'External email delivery is disabled. Set EMAIL_EXTERNAL_ENABLED=true.'
+        };
+      }
+      if (!env.GMAIL_USER || !env.GMAIL_CLIENT_ID || !env.GMAIL_CLIENT_SECRET || !env.GMAIL_REFRESH_TOKEN) {
+        return {
+          status: 'DEFINITIVE_FAILURE',
+          reasonCode: 'GMAIL_CREDENTIALS_MISSING',
+          userMessage:
+            'Gmail API credentials are missing. Configure GMAIL_USER, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, and GMAIL_REFRESH_TOKEN.'
+        };
+      }
+
+      let rawMime: string;
+      try {
+        const mimeComposer = nodemailer.createTransport({
+          streamTransport: true,
+          newline: 'unix',
+          buffer: true
+        });
+        const composed = await mimeComposer.sendMail({
+          from: `"${env.SMTP_FROM_NAME}" <${env.GMAIL_USER}>`,
+          to: params.to,
+          subject,
+          text: textBody,
+          html: htmlBody
+        });
+        const buf = Buffer.isBuffer(composed.message)
+          ? composed.message
+          : Buffer.from(String(composed.message));
+        rawMime = buf.toString('base64url');
+      } catch {
+        return {
+          status: 'DEFINITIVE_FAILURE',
+          reasonCode: 'GMAIL_MIME_ERROR',
+          userMessage: 'Failed to compose staff invitation email message.'
+        };
+      }
+
+      let accessToken = '';
+      try {
+        const tokenBody = new URLSearchParams({
+          client_id: env.GMAIL_CLIENT_ID,
+          client_secret: env.GMAIL_CLIENT_SECRET,
+          refresh_token: env.GMAIL_REFRESH_TOKEN,
+          grant_type: 'refresh_token'
+        });
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: tokenBody.toString(),
+          signal: AbortSignal.timeout(10000)
+        });
+        const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+          access_token?: string;
+          error?: string;
+        };
+        if (!tokenRes.ok || !tokenJson.access_token) {
+          const oauthErr = String(tokenJson.error ?? '');
+          console.error(
+            JSON.stringify({
+              level: 'error',
+              event: 'GMAIL_OAUTH_REFRESH_FAILED',
+              status: tokenRes.status,
+              oauthError: oauthErr || 'unknown'
+            })
+          );
+          if (oauthErr === 'invalid_grant' || tokenRes.status === 400 || tokenRes.status === 401) {
+            return {
+              status: 'DEFINITIVE_FAILURE',
+              reasonCode: 'GMAIL_OAUTH_EXPIRED',
+              userMessage:
+                'Gmail OAuth authorization failed or refresh token expired (7-day limit in Testing mode). Re-authorize Gmail OAuth and update GMAIL_REFRESH_TOKEN.'
+            };
+          }
+          return {
+            status: 'DEFINITIVE_FAILURE',
+            reasonCode: `GMAIL_OAUTH_HTTP_${tokenRes.status}`,
+            userMessage: 'Gmail OAuth token service is unavailable. Please retry shortly.'
+          };
+        }
+        accessToken = tokenJson.access_token;
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+        return {
+          status: 'DEFINITIVE_FAILURE',
+          reasonCode: isTimeout ? 'GMAIL_OAUTH_TIMEOUT' : 'GMAIL_OAUTH_NETWORK_ERROR',
+          userMessage: 'Unable to reach Google OAuth service for Gmail delivery.'
+        };
+      }
+
+      try {
+        const sendRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ raw: rawMime }),
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!sendRes.ok) {
+          console.error(
+            JSON.stringify({
+              level: 'error',
+              event: 'GMAIL_API_SEND_FAILED',
+              status: sendRes.status
+            })
+          );
+          if (sendRes.status === 401 || sendRes.status === 403) {
+            return {
+              status: 'DEFINITIVE_FAILURE',
+              reasonCode: 'GMAIL_API_AUTH_FAILED',
+              userMessage: 'Gmail API authorization failed. Verify gmail.send scope and OAuth credentials.'
+            };
+          }
+          if (sendRes.status === 429 || sendRes.status >= 500) {
+            return {
+              status: 'AMBIGUOUS_TIMEOUT',
+              reasonCode: `GMAIL_API_HTTP_${sendRes.status}`,
+              userMessage:
+                'Gmail API delivery status is uncertain. Account remains pending; resend invitation if needed.'
+            };
+          }
+          return {
+            status: 'DEFINITIVE_FAILURE',
+            reasonCode: `GMAIL_API_REJECTED_${sendRes.status}`,
+            userMessage: 'Gmail API rejected the invitation email. Verify recipient address and Gmail configuration.'
+          };
+        }
+        return { status: 'SENT' };
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+        return {
+          status: isTimeout ? 'AMBIGUOUS_TIMEOUT' : 'DEFINITIVE_FAILURE',
+          reasonCode: isTimeout ? 'GMAIL_API_TIMEOUT' : 'GMAIL_API_NETWORK_ERROR',
+          userMessage: isTimeout
+            ? 'Gmail API delivery timed out. Account remains pending; resend invitation if needed.'
+            : 'Gmail API service is unavailable.'
+        };
+      }
+    }
+
     if (env.EMAIL_PROVIDER === 'resend') {
       if (!env.EMAIL_EXTERNAL_ENABLED) {
         return {

@@ -91,11 +91,17 @@
 | `SMS_SANDBOX_TOKEN` | `<random-32-char-token>` | Matches SMS sandbox |
 | `WEBHOOK_SIGNING_SECRET` | `<random-32-char-token>` | Outbox HMAC |
 | `EMAIL_EXTERNAL_ENABLED` | `false` (set `true` only with approval) | Safety default |
-| `EMAIL_PROVIDER` | `resend` | HTTPS email on Render (`smtp` for local Docker) |
-| `RESEND_API_KEY` | `<resend-api-key>` | Required if `EMAIL_EXTERNAL_ENABLED=true` |
-| `SMTP_FROM` | `onboarding@resend.dev` (or verified domain) | Sender |
+| `EMAIL_PROVIDER` | `gmail_api` / `resend` / `smtp` | Use `gmail_api` or `resend` over HTTPS on Render Free (`smtp` for local Docker) |
+| `GMAIL_USER` | `<your-gmail-address>` | Required when `EMAIL_PROVIDER=gmail_api` |
+| `GMAIL_CLIENT_ID` | `<google-oauth-client-id>` | Required when `EMAIL_PROVIDER=gmail_api` |
+| `GMAIL_CLIENT_SECRET` | `<google-oauth-client-secret>` | Required when `EMAIL_PROVIDER=gmail_api` |
+| `GMAIL_REFRESH_TOKEN` | `<google-oauth-refresh-token>` | Required when `EMAIL_PROVIDER=gmail_api` (Testing mode expires every 7 days) |
+| `RESEND_API_KEY` | `<resend-api-key>` | Required only when `EMAIL_PROVIDER=resend` |
+| `SMTP_FROM` | `onboarding@resend.dev` (or verified domain) | Sender (used by `smtp` / `resend`) |
 | `SMTP_FROM_NAME` | `MediCore Healthcare Simulation` | Sender Name |
 | `INVITATION_TOKEN_TTL_HOURS` | `24` | Activation TTL |
+
+> **Google OAuth Testing Mode Limitation:** When the Google Cloud OAuth consent screen is in **Testing** mode, `GMAIL_REFRESH_TOKEN` expires every **7 days**. If staff invitation delivery fails with `GMAIL_OAUTH_EXPIRED`, re-authorize the `gmail.send` scope in Google OAuth Playground / Cloud Console and update `GMAIL_REFRESH_TOKEN` in Render.
 
 ### Local Docker Only (Do NOT set in Render)
 `DEFAULT_SMTP_HOST=mailpit`, `SMTP_HOST=mailpit|smtp.gmail.com`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `TEST_DATABASE_URL`.
