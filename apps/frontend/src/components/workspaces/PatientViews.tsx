@@ -672,6 +672,11 @@ export function PatientRecordsView() {
             status: string;
             chiefComplaint: string;
             startedAt: string;
+            provider?: {
+              specialty: string;
+              department?: { name: string };
+              staff?: { firstName: string; lastName: string };
+            };
             diagnoses: Array<{ id: string; icd10Code: string; description: string }>;
             vitals: Array<{ id: string; temperatureCelsius?: number; heartRateBpm?: number; spo2Percent?: number }>;
           }>;
@@ -692,10 +697,17 @@ export function PatientRecordsView() {
           {data!.clinicalSummary.encounters.map((enc) => (
             <div key={enc.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between">
-                <h2 className="font-semibold text-slate-900">{enc.chiefComplaint}</h2>
+                <div>
+                  <h2 className="font-semibold text-slate-900">{enc.chiefComplaint}</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Consultation ID: <span className="font-mono">{enc.id.slice(0, 8)}</span> •{' '}
+                    {new Date(enc.startedAt).toLocaleDateString('en-IN')}
+                    {enc.provider?.staff ? ` • Dr. ${enc.provider.staff.firstName} ${enc.provider.staff.lastName}` : ''}
+                    {enc.provider?.department ? ` (${enc.provider.department.name})` : ''}
+                  </p>
+                </div>
                 <StatusBadge status={enc.status} />
               </div>
-              <p className="mt-1 text-xs text-slate-500">{enc.startedAt.slice(0, 16)}</p>
               {enc.diagnoses.length > 0 && (
                 <div className="mt-3 text-sm">
                   <strong>Diagnoses:</strong> {enc.diagnoses.map((d) => `${d.icd10Code} (${d.description})`).join(', ')}
@@ -714,41 +726,138 @@ export function PatientRecordsView() {
   );
 }
 
+type PatientRxItem = {
+  id: string;
+  status: string;
+  notes?: string | null;
+  issuedAt: string | null;
+  createdAt: string;
+  encounter?: { id: string; chiefComplaint: string; startedAt: string };
+  provider?: {
+    specialty: string;
+    department?: { name: string };
+    staff?: { firstName: string; lastName: string };
+  };
+  items: Array<{
+    id: string;
+    medicationName: string;
+    dosage: string;
+    route?: string;
+    frequency: string;
+    durationDays: number;
+    quantity: number;
+    instructions?: string | null;
+  }>;
+};
+
+function printPrescriptionPdf(rx: PatientRxItem, patientName: string, mrn: string) {
+  if (typeof window === 'undefined') return;
+  const docName = rx.provider?.staff ? `Dr. ${rx.provider.staff.firstName} ${rx.provider.staff.lastName}` : 'Attending Physician';
+  const rowsHtml = rx.items
+    .map(
+      (i, idx) =>
+        `<tr><td>${idx + 1}</td><td>${i.medicationName}</td><td>${i.dosage}</td><td>${i.frequency}</td><td>${i.route ?? 'Oral'}</td><td>${i.durationDays} days</td><td>${i.quantity}</td><td>${i.instructions ?? '—'}</td></tr>`
+    )
+    .join('');
+  const win = window.open('', '_blank', 'width=850,height=700');
+  if (!win) return;
+  win.document.write(`<!doctype html><html><head><title>MediCore Prescription ${rx.id.slice(0, 8)}</title><style>body{font-family:Arial,sans-serif;padding:28px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border:1px solid #cbd5e1;padding:7px;font-size:12px;text-align:left}th{background:#f1f5f9}.muted{color:#475569;font-size:12px}</style></head><body><h2>MediCore — Prescription</h2><p class="muted">Educational Healthcare Simulation Platform (Synthetic Record)</p><hr/><p><strong>Patient:</strong> ${patientName} (${mrn})<br/><strong>Prescribing Doctor:</strong> ${docName} — ${rx.provider?.specialty ?? ''} (${rx.provider?.department?.name ?? 'General'})<br/><strong>Prescription ID:</strong> ${rx.id}<br/><strong>Issued Date:</strong> ${rx.issuedAt ? new Date(rx.issuedAt).toLocaleString('en-IN') : '—'}</p><table><thead><tr><th>#</th><th>Medicine</th><th>Dosage</th><th>Frequency</th><th>Route</th><th>Duration</th><th>Qty</th><th>Instructions</th></tr></thead><tbody>${rowsHtml}</tbody></table>${rx.notes ? `<p style="margin-top:12px"><strong>Notes:</strong> ${rx.notes}</p>` : ''}<script>window.onload=function(){window.print();}</script></body></html>`);
+  win.document.close();
+}
+
 export function PatientPrescriptionsView() {
+  const { user } = useAuth();
+  const [selectedRx, setSelectedRx] = useState<PatientRxItem | null>(null);
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['patient', 'prescriptions'],
-    queryFn: () =>
-      apiFetch<{
-        items: Array<{
-          id: string;
-          status: string;
-          issuedAt: string;
-          items: Array<{ id: string; medicationName: string; dosage: string; frequency: string; durationDays: number }>;
-        }>;
-      }>('/prescriptions?limit=50')
+    queryFn: () => apiFetch<{ items: PatientRxItem[] }>('/prescriptions?limit=50')
   });
 
   if (isLoading) return <LoadingSkeleton rows={3} />;
   if (isError) return <ErrorBanner message="Could not load prescriptions." onRetry={() => void refetch()} />;
 
+  const patientName = user?.patient ? `${user.patient.firstName} ${user.patient.lastName}` : 'Patient';
+  const mrn = user?.patient?.mrn ?? '';
+
   return (
-    <div>
-      <PageHeader title="My Released Prescriptions" subtitle="Draft prescriptions remain hidden until issued by your doctor." />
+    <div className="space-y-4">
+      <PageHeader title="My Released Prescriptions" subtitle="Grouped by prescription with doctor identity and complete medication details." />
       {(data?.items ?? []).length === 0 ? (
         <EmptyState title="No released prescriptions" />
       ) : (
         <div className="space-y-4">
           {data!.items.map((rx) => (
-            <div key={rx.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Issued: {rx.issuedAt.slice(0, 10)}</span>
-                <StatusBadge status={rx.status} />
+            <div key={rx.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    {rx.provider?.staff ? `Dr. ${rx.provider.staff.firstName} ${rx.provider.staff.lastName}` : 'Prescribing Doctor'}
+                    {rx.provider?.specialty ? ` • ${rx.provider.specialty}` : ''}
+                    {rx.provider?.department ? ` (${rx.provider.department.name})` : ''}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Rx ID: <span className="font-mono">{rx.id.slice(0, 8)}</span> • Consultation:{' '}
+                    {rx.encounter?.startedAt ? new Date(rx.encounter.startedAt).toLocaleDateString('en-IN') : '—'} • Issued:{' '}
+                    {rx.issuedAt ? new Date(rx.issuedAt).toLocaleDateString('en-IN') : rx.createdAt.slice(0, 10)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status={rx.status} />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRx(selectedRx?.id === rx.id ? null : rx)}
+                    className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    {selectedRx?.id === rx.id ? 'Hide Details' : 'View Details'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => printPrescriptionPdf(rx, patientName, mrn)}
+                    className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  >
+                    Print / Download PDF
+                  </button>
+                </div>
               </div>
-              <ul className="mt-3 space-y-1 text-sm text-slate-700">
-                {rx.items.map((i) => (
-                  <li key={i.id}>• {i.medicationName} — {i.dosage}, {i.frequency} ({i.durationDays} days)</li>
-                ))}
-              </ul>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                    <tr>
+                      <th className="px-2 py-1.5">#</th>
+                      <th className="px-2 py-1.5">Medicine</th>
+                      <th className="px-2 py-1.5">Dosage</th>
+                      <th className="px-2 py-1.5">Frequency</th>
+                      <th className="px-2 py-1.5">Route</th>
+                      <th className="px-2 py-1.5">Duration</th>
+                      <th className="px-2 py-1.5">Qty</th>
+                      <th className="px-2 py-1.5">Instructions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rx.items.map((i, idx) => (
+                      <tr key={i.id}>
+                        <td className="px-2 py-1.5 font-medium text-slate-500">{idx + 1}</td>
+                        <td className="px-2 py-1.5 font-semibold text-slate-900">{i.medicationName}</td>
+                        <td className="px-2 py-1.5">{i.dosage}</td>
+                        <td className="px-2 py-1.5">{i.frequency}</td>
+                        <td className="px-2 py-1.5">{i.route ?? 'Oral'}</td>
+                        <td className="px-2 py-1.5">{i.durationDays} days</td>
+                        <td className="px-2 py-1.5">{i.quantity}</td>
+                        <td className="px-2 py-1.5 text-slate-600">{i.instructions ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {selectedRx?.id === rx.id && (
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
+                  <p><strong>Full Prescription ID:</strong> <span className="font-mono">{rx.id}</span></p>
+                  <p><strong>Consultation Reason:</strong> {rx.encounter?.chiefComplaint ?? '—'}</p>
+                  {rx.notes && <p><strong>Doctor Notes:</strong> {rx.notes}</p>}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -765,6 +874,9 @@ export function PatientLabResultsView() {
         items: Array<{
           id: string;
           status: string;
+          orderedAt: string;
+          encounter?: { chiefComplaint: string; startedAt: string };
+          orderedByProvider?: { department?: { name: string }; staff?: { firstName: string; lastName: string } };
           labTest: { code: string; name: string; unit: string; referenceRange: string };
           results: Array<{ id: string; resultValue: string; unit: string; isAbnormal: boolean; publishedAt: string }>;
         }>;
@@ -783,8 +895,15 @@ export function PatientLabResultsView() {
         <div className="space-y-4">
           {data!.items.map((o) => (
             <div key={o.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex items-center justify-between">
-                <h2 className="font-semibold">{o.labTest.name} ({o.labTest.code})</h2>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold text-slate-900">{o.labTest.name} ({o.labTest.code})</h2>
+                  <p className="text-xs text-slate-500">
+                    Order ID: <span className="font-mono">{o.id.slice(0, 8)}</span> • Ordered: {new Date(o.orderedAt).toLocaleDateString('en-IN')}
+                    {o.orderedByProvider?.staff ? ` • Dr. ${o.orderedByProvider.staff.firstName} ${o.orderedByProvider.staff.lastName}` : ''}
+                    {o.orderedByProvider?.department ? ` (${o.orderedByProvider.department.name})` : ''}
+                  </p>
+                </div>
                 <StatusBadge status={o.status} />
               </div>
               <p className="mt-1 text-xs text-slate-500">Reference: {o.labTest.referenceRange} {o.labTest.unit}</p>
@@ -793,7 +912,7 @@ export function PatientLabResultsView() {
               ) : (
                 o.results.map((r) => (
                   <p key={r.id} className="mt-2 text-sm font-medium text-slate-800">
-                    Result: {r.resultValue} {r.unit} {r.isAbnormal ? '(Abnormal)' : '(Normal)'}
+                    Result: {r.resultValue} {r.unit} {r.isAbnormal ? '(Abnormal)' : '(Normal)'} • Published {new Date(r.publishedAt).toLocaleDateString('en-IN')}
                   </p>
                 ))
               )}

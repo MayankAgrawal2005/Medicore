@@ -46,9 +46,20 @@ export class PrescriptionsService {
         take: limit,
         include: {
           items: true,
+          provider: {
+            select: {
+              id: true,
+              specialty: true,
+              department: { select: { id: true, name: true, code: true } },
+              staff: { select: { id: true, firstName: true, lastName: true } }
+            }
+          },
           encounter: {
             select: {
               id: true,
+              chiefComplaint: true,
+              startedAt: true,
+              endedAt: true,
               patient: { select: { id: true, mrn: true, firstName: true, lastName: true } }
             }
           }
@@ -65,8 +76,24 @@ export class PrescriptionsService {
       where: { id },
       include: {
         items: true,
-        encounter: { select: { id: true, patientId: true } },
-        provider: { select: { id: true, staffId: true } }
+        encounter: {
+          select: {
+            id: true,
+            patientId: true,
+            chiefComplaint: true,
+            startedAt: true,
+            patient: { select: { id: true, mrn: true, firstName: true, lastName: true } }
+          }
+        },
+        provider: {
+          select: {
+            id: true,
+            staffId: true,
+            specialty: true,
+            department: { select: { id: true, name: true, code: true } },
+            staff: { select: { firstName: true, lastName: true } }
+          }
+        }
       }
     });
     if (!rx) throw new NotFoundError('Prescription not found');

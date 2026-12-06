@@ -852,23 +852,47 @@ export function DoctorEncountersView() {
   );
 }
 
+type RxRow = {
+  medicationName: string;
+  dosage: string;
+  frequency: string;
+  route: string;
+  durationDays: string;
+  quantity: string;
+  instructions: string;
+};
+
+const EMPTY_RX_ROW = (): RxRow => ({
+  medicationName: '',
+  dosage: '',
+  frequency: '',
+  route: 'Oral',
+  durationDays: '7',
+  quantity: '7',
+  instructions: ''
+});
+
 export function DoctorPrescriptionsView() {
   const qc = useQueryClient();
   const [encId, setEncId] = useState('');
-  const [med, setMed] = useState('');
-  const [dosage, setDosage] = useState('');
-  const [freq, setFreq] = useState('');
-  const [route, setRoute] = useState('Oral');
-  const [days, setDays] = useState('');
-  const [qty, setQty] = useState('');
+  const [rows, setRows] = useState<RxRow[]>([EMPTY_RX_ROW()]);
   const [notes, setNotes] = useState('');
+  const [searchPatient, setSearchPatient] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const encounters = useQuery({
     queryKey: ['doc', 'encounters-for-rx'],
     queryFn: () =>
       apiFetch<{
-        items: Array<{ id: string; status: string; chiefComplaint: string; patient: { firstName: string; lastName: string; mrn: string } }>;
+        items: Array<{
+          id: string;
+          status: string;
+          startedAt: string;
+          chiefComplaint: string;
+          patient: { firstName: string; lastName: string; mrn: string };
+        }>;
       }>('/encounters?limit=50')
   });
   const rxList = useQuery({
@@ -878,46 +902,71 @@ export function DoctorPrescriptionsView() {
         items: Array<{
           id: string;
           status: string;
+          notes?: string | null;
           createdAt: string;
-          patient?: { firstName: string; lastName: string; mrn: string };
-          items: Array<{ id: string; medicationName: string; dosage: string; frequency: string }>;
+          issuedAt?: string | null;
+          encounter?: {
+            id: string;
+            chiefComplaint: string;
+            startedAt: string;
+            patient: { firstName: string; lastName: string; mrn: string };
+          };
+          provider?: {
+            specialty: string;
+            department?: { name: string };
+            staff?: { firstName: string; lastName: string };
+          };
+          items: Array<{
+            id: string;
+            medicationName: string;
+            dosage: string;
+            route?: string;
+            frequency: string;
+            durationDays: number;
+            quantity: number;
+            instructions?: string | null;
+          }>;
         }>;
       }>('/prescriptions?limit=50')
   });
 
   const eligibleEncounters = (encounters.data?.items ?? []).filter((e) => e.status === 'OPEN' || e.status === 'IN_PROGRESS');
   const activeEnc = encId || eligibleEncounters[0]?.id || '';
+  const allRowsValid = rows.length > 0 && rows.every((r) => r.medicationName.trim().length >= 2 && r.dosage.trim() && r.frequency.trim());
 
   const createMut = useMutation({
-    mutationFn: () =>
-      apiFetch('/prescriptions', {
+    mutationFn: async (andIssue: boolean) => {
+      const created = await apiFetch<{ prescription: { id: string } }>('/prescriptions', {
         method: 'POST',
         body: JSON.stringify({
           encounterId: activeEnc,
           notes: notes.trim() || undefined,
-          items: [
-            {
-              medicationName: med.trim(),
-              dosage: dosage.trim(),
-              route: route.trim() || 'Oral',
-              frequency: freq.trim(),
-              durationDays: Number(days) || 7,
-              quantity: Number(qty) || Number(days) || 7
-            }
-          ]
+          items: rows.map((r) => ({
+            medicationName: r.medicationName.trim(),
+            dosage: r.dosage.trim(),
+            route: r.route.trim() || 'Oral',
+            frequency: r.frequency.trim(),
+            durationDays: Number(r.durationDays) || 7,
+            quantity: Number(r.quantity) || Number(r.durationDays) || 7,
+            instructions: r.instructions.trim() || undefined
+          }))
         })
-      }),
-    onSuccess: () => {
-      setMed('');
-      setDosage('');
-      setFreq('');
-      setDays('');
-      setQty('');
+      });
+      if (andIssue) {
+        await apiFetch(`/prescriptions/${created.prescription.id}/issue`, { method: 'POST', body: JSON.stringify({}) });
+      }
+      return andIssue;
+    },
+    onSuccess: (issued) => {
+      setRows([EMPTY_RX_ROW()]);
       setNotes('');
-      setMsg({ type: 'ok', text: 'Draft prescription created.' });
+      setMsg({
+        type: 'ok',
+        text: issued ? 'Prescription saved and issued to patient.' : 'Grouped draft prescription saved.'
+      });
       void qc.invalidateQueries({ queryKey: ['doc', 'rx-list'] });
     },
-    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to create prescription' })
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to save prescription' })
   });
 
   const issueMut = useMutation({
@@ -929,9 +978,26 @@ export function DoctorPrescriptionsView() {
     onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to issue prescription' })
   });
 
+  const cancelMut = useMutation({
+    mutationFn: (id: string) => apiFetch(`/prescriptions/${id}/cancel`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: () => {
+      setMsg({ type: 'ok', text: 'Prescription cancelled (audit record preserved).' });
+      void qc.invalidateQueries({ queryKey: ['doc', 'rx-list'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to cancel prescription' })
+  });
+
+  const filteredRx = (rxList.data?.items ?? []).filter((rx) => {
+    const pName = `${rx.encounter?.patient?.firstName ?? ''} ${rx.encounter?.patient?.lastName ?? ''} ${rx.encounter?.patient?.mrn ?? ''}`.toLowerCase();
+    if (searchPatient.trim() && !pName.includes(searchPatient.trim().toLowerCase())) return false;
+    if (statusFilter && rx.status !== statusFilter) return false;
+    if (dateFilter && !rx.createdAt.startsWith(dateFilter)) return false;
+    return true;
+  });
+
   return (
     <div className="space-y-6">
-      <PageHeader title="Prescriptions" subtitle="Manual synthetic medication orders (no AI recommendations)." />
+      <PageHeader title="Prescriptions" subtitle="Create grouped multi-medicine prescriptions linked to consultations." />
       {msg && (
         <p className={`rounded-xl border p-3 text-sm ${msg.type === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
           {msg.text}
@@ -942,74 +1008,228 @@ export function DoctorPrescriptionsView() {
           No active consultations available. Start or open a patient consultation before creating a prescription.
         </div>
       ) : (
-        <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-3">
-          <div className="sm:col-span-3">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Consultation & Patient</label>
-            <select value={activeEnc} onChange={(e) => setEncId(e.target.value)} className="w-full rounded border border-slate-300 px-3 py-2 text-xs">
-              {eligibleEncounters.map((e) => (
-                <option key={e.id} value={e.id}>{e.patient.firstName} {e.patient.lastName} ({e.patient.mrn}) — {e.chiefComplaint}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Medication Name</label>
-            <input value={med} onChange={(e) => setMed(e.target.value)} placeholder="e.g., Amoxicillin (synthetic)" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Dosage</label>
-            <input value={dosage} onChange={(e) => setDosage(e.target.value)} placeholder="e.g., 500 mg" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Frequency</label>
-            <input value={freq} onChange={(e) => setFreq(e.target.value)} placeholder="e.g., Twice daily" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Route</label>
-            <input value={route} onChange={(e) => setRoute(e.target.value)} placeholder="e.g., Oral" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Duration (Days)</label>
-            <input type="number" min={1} max={365} value={days} onChange={(e) => setDays(e.target.value)} placeholder="e.g., 7" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Quantity</label>
-            <input type="number" min={1} max={1000} value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g., 14" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Instructions</label>
-            <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional dosage or administration instructions" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
-          </div>
-          <div className="flex items-end">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex-1 min-w-[240px]">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Consultation &amp; Patient</label>
+              <select value={activeEnc} onChange={(e) => setEncId(e.target.value)} className="w-full rounded border border-slate-300 px-3 py-2 text-xs">
+                {eligibleEncounters.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.patient.firstName} {e.patient.lastName} ({e.patient.mrn}) — {e.chiefComplaint}
+                  </option>
+                ))}
+              </select>
+            </div>
             <button
               type="button"
-              disabled={createMut.isPending || !activeEnc || !med.trim() || !dosage.trim() || !freq.trim()}
-              onClick={() => createMut.mutate()}
-              className="w-full rounded bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              onClick={() => setRows((prev) => [...prev, EMPTY_RX_ROW()])}
+              className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
             >
-              {createMut.isPending ? 'Creating...' : 'Create Draft'}
+              + Add Medicine
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+                <tr>
+                  <th className="px-2 py-2">#</th>
+                  <th className="px-2 py-2">Medicine Name</th>
+                  <th className="px-2 py-2">Dosage &amp; Unit</th>
+                  <th className="px-2 py-2">Frequency</th>
+                  <th className="px-2 py-2">Route</th>
+                  <th className="px-2 py-2">Days</th>
+                  <th className="px-2 py-2">Qty</th>
+                  <th className="px-2 py-2">Instructions</th>
+                  <th className="px-2 py-2"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.map((r, idx) => (
+                  <tr key={idx}>
+                    <td className="px-2 py-2 font-semibold text-slate-500">{idx + 1}</td>
+                    <td className="px-1 py-2">
+                      <input
+                        value={r.medicationName}
+                        onChange={(e) => setRows((p) => p.map((item, i) => (i === idx ? { ...item, medicationName: e.target.value } : item)))}
+                        placeholder="e.g., Amoxicillin"
+                        className="w-36 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </td>
+                    <td className="px-1 py-2">
+                      <input
+                        value={r.dosage}
+                        onChange={(e) => setRows((p) => p.map((item, i) => (i === idx ? { ...item, dosage: e.target.value } : item)))}
+                        placeholder="e.g., 500 mg"
+                        className="w-24 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </td>
+                    <td className="px-1 py-2">
+                      <input
+                        value={r.frequency}
+                        onChange={(e) => setRows((p) => p.map((item, i) => (i === idx ? { ...item, frequency: e.target.value } : item)))}
+                        placeholder="Twice daily"
+                        className="w-24 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </td>
+                    <td className="px-1 py-2">
+                      <input
+                        value={r.route}
+                        onChange={(e) => setRows((p) => p.map((item, i) => (i === idx ? { ...item, route: e.target.value } : item)))}
+                        placeholder="Oral"
+                        className="w-20 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </td>
+                    <td className="px-1 py-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={r.durationDays}
+                        onChange={(e) => setRows((p) => p.map((item, i) => (i === idx ? { ...item, durationDays: e.target.value } : item)))}
+                        className="w-16 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </td>
+                    <td className="px-1 py-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={r.quantity}
+                        onChange={(e) => setRows((p) => p.map((item, i) => (i === idx ? { ...item, quantity: e.target.value } : item)))}
+                        className="w-16 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </td>
+                    <td className="px-1 py-2">
+                      <input
+                        value={r.instructions}
+                        onChange={(e) => setRows((p) => p.map((item, i) => (i === idx ? { ...item, instructions: e.target.value } : item)))}
+                        placeholder="After meals"
+                        className="w-32 rounded border border-slate-300 px-2 py-1.5 text-xs"
+                      />
+                    </td>
+                    <td className="px-1 py-2">
+                      {rows.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setRows((p) => p.filter((_, i) => i !== idx))}
+                          className="rounded border border-rose-200 px-2 py-1 text-[11px] text-rose-700 hover:bg-rose-50"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[220px]">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Prescription Notes</label>
+              <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="General prescription instructions" className="w-full rounded border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <button
+              type="button"
+              disabled={createMut.isPending || !activeEnc || !allRowsValid}
+              onClick={() => createMut.mutate(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Save Draft
+            </button>
+            <button
+              type="button"
+              disabled={createMut.isPending || !activeEnc || !allRowsValid}
+              onClick={() => createMut.mutate(true)}
+              className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              {createMut.isPending ? 'Saving...' : 'Issue Prescription'}
             </button>
           </div>
         </div>
       )}
 
-      <div className="space-y-3">
-        {(rxList.data?.items ?? []).map((rx) => (
-          <div key={rx.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-4">
-            <div className="text-sm">
-              {rx.patient && <p className="text-xs font-semibold text-slate-600">{rx.patient.firstName} {rx.patient.lastName} ({rx.patient.mrn})</p>}
-              <p>{rx.items.map((i) => `${i.medicationName} (${i.dosage}, ${i.frequency})`).join(', ')}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <StatusBadge status={rx.status} />
-              {rx.status === 'DRAFT' && (
-                <button type="button" disabled={issueMut.isPending} onClick={() => issueMut.mutate(rx.id)} className="rounded bg-emerald-700 px-3 py-1 text-xs font-semibold text-white">
-                  Issue
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
+      <div className="flex flex-wrap gap-3">
+        <input
+          value={searchPatient}
+          onChange={(e) => setSearchPatient(e.target.value)}
+          placeholder="Search patient name or MRN..."
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+        />
+        <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs" />
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+          <option value="">All Statuses</option>
+          <option value="DRAFT">DRAFT</option>
+          <option value="ACTIVE">ACTIVE (Issued)</option>
+          <option value="CANCELLED">CANCELLED</option>
+        </select>
       </div>
+
+      {filteredRx.length === 0 ? (
+        <EmptyState title="No matching prescriptions" description="Create a draft prescription above or adjust filters." />
+      ) : (
+        <div className="space-y-4">
+          {filteredRx.map((rx) => (
+            <div key={rx.id} className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    {rx.encounter?.patient ? `${rx.encounter.patient.firstName} ${rx.encounter.patient.lastName} (${rx.encounter.patient.mrn})` : 'Patient'}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Rx ID: <span className="font-mono">{rx.id.slice(0, 8)}</span> • Consultation: {rx.encounter?.chiefComplaint ?? '—'} (
+                    {rx.encounter?.startedAt ? new Date(rx.encounter.startedAt).toLocaleDateString('en-IN') : rx.createdAt.slice(0, 10)})
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={rx.status} />
+                  {rx.status === 'DRAFT' && (
+                    <button type="button" disabled={issueMut.isPending} onClick={() => issueMut.mutate(rx.id)} className="rounded bg-emerald-700 px-3 py-1 text-xs font-semibold text-white">
+                      Issue
+                    </button>
+                  )}
+                  {(rx.status === 'DRAFT' || rx.status === 'ACTIVE') && (
+                    <button type="button" disabled={cancelMut.isPending} onClick={() => cancelMut.mutate(rx.id)} className="rounded border border-rose-300 px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50">
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                    <tr>
+                      <th className="px-2 py-1.5">#</th>
+                      <th className="px-2 py-1.5">Medication</th>
+                      <th className="px-2 py-1.5">Dosage</th>
+                      <th className="px-2 py-1.5">Frequency</th>
+                      <th className="px-2 py-1.5">Route</th>
+                      <th className="px-2 py-1.5">Duration</th>
+                      <th className="px-2 py-1.5">Qty</th>
+                      <th className="px-2 py-1.5">Instructions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rx.items.map((item, idx) => (
+                      <tr key={item.id}>
+                        <td className="px-2 py-1.5 font-medium text-slate-500">{idx + 1}</td>
+                        <td className="px-2 py-1.5 font-medium text-slate-900">{item.medicationName}</td>
+                        <td className="px-2 py-1.5">{item.dosage}</td>
+                        <td className="px-2 py-1.5">{item.frequency}</td>
+                        <td className="px-2 py-1.5">{item.route ?? 'Oral'}</td>
+                        <td className="px-2 py-1.5">{item.durationDays} days</td>
+                        <td className="px-2 py-1.5">{item.quantity}</td>
+                        <td className="px-2 py-1.5 text-slate-600">{item.instructions ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1022,7 +1242,10 @@ export function DoctorLabOrdersView() {
 
   const encounters = useQuery({
     queryKey: ['doc', 'encounters-for-lab'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string; chiefComplaint: string; patient: { firstName: string } }> }>('/encounters?limit=50')
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{ id: string; chiefComplaint: string; patient: { firstName: string; lastName: string; mrn: string } }>;
+      }>('/encounters?limit=50')
   });
   const tests = useQuery({
     queryKey: ['lab-tests'],
@@ -1031,7 +1254,19 @@ export function DoctorLabOrdersView() {
   const orders = useQuery({
     queryKey: ['doc', 'lab-orders'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; status: string; labTest: { name: string }; results: Array<{ resultValue: string; unit: string }> }> }>('/lab-orders?limit=50')
+      apiFetch<{
+        items: Array<{
+          id: string;
+          status: string;
+          priority: string;
+          orderedAt: string;
+          patient: { firstName: string; lastName: string; mrn: string };
+          encounter?: { id: string; chiefComplaint: string; startedAt: string };
+          orderedByProvider?: { department?: { name: string }; staff?: { firstName: string; lastName: string } };
+          labTest: { name: string; code: string; referenceRange: string; unit: string };
+          results: Array<{ resultValue: string; unit: string; isAbnormal: boolean; publishedAt: string | null }>;
+        }>;
+      }>('/lab-orders?limit=50')
   });
 
   const activeEnc = encId || encounters.data?.items[0]?.id || '';
@@ -1052,12 +1287,12 @@ export function DoctorLabOrdersView() {
 
   return (
     <div>
-      <PageHeader title="Laboratory Orders" />
+      <PageHeader title="Laboratory Orders" subtitle="Track ordered tests, patient identifiers, and published reports." />
       {msg && <p className="mb-4 rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
       <div className="mb-6 flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-4">
         <select value={activeEnc} onChange={(e) => setEncId(e.target.value)} className="rounded border border-slate-300 px-3 py-2 text-sm">
           {(encounters.data?.items ?? []).map((e) => (
-            <option key={e.id} value={e.id}>{e.patient.firstName} — {e.chiefComplaint}</option>
+            <option key={e.id} value={e.id}>{e.patient.firstName} {e.patient.lastName} ({e.patient.mrn}) — {e.chiefComplaint}</option>
           ))}
         </select>
         <select value={activeTest} onChange={(e) => setTestId(e.target.value)} className="rounded border border-slate-300 px-3 py-2 text-sm">
@@ -1065,18 +1300,32 @@ export function DoctorLabOrdersView() {
             <option key={t.id} value={t.id}>{t.name} ({t.code})</option>
           ))}
         </select>
-        <button type="button" onClick={() => orderMut.mutate()} className="rounded bg-teal-700 px-4 py-2 text-sm font-semibold text-white">
+        <button type="button" disabled={orderMut.isPending || !activeEnc} onClick={() => orderMut.mutate()} className="rounded bg-teal-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
           Order Lab Test
         </button>
       </div>
       <div className="space-y-3">
         {(orders.data?.items ?? []).map((o) => (
-          <div key={o.id} className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
-            <div>
-              <p className="font-medium">{o.labTest.name}</p>
-              {o.results.length > 0 && <p className="text-xs text-slate-600">Result: {o.results[0].resultValue} {o.results[0].unit}</p>}
+          <div key={o.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-semibold text-slate-900">{o.labTest.name} ({o.labTest.code})</p>
+                <p className="text-xs text-slate-600">
+                  Patient: {o.patient.firstName} {o.patient.lastName} ({o.patient.mrn}) • Order ID: <span className="font-mono">{o.id.slice(0, 8)}</span>
+                </p>
+                <p className="text-xs text-slate-500">
+                  Ordered: {new Date(o.orderedAt).toLocaleDateString('en-IN')} • Consultation: {o.encounter?.chiefComplaint ?? '—'}
+                  {o.orderedByProvider?.department ? ` • Dept: ${o.orderedByProvider.department.name}` : ''}
+                </p>
+              </div>
+              <StatusBadge status={o.status} />
             </div>
-            <StatusBadge status={o.status} />
+            {o.results.length > 0 && (
+              <p className="text-xs font-medium text-emerald-800">
+                Result: {o.results[0].resultValue} {o.results[0].unit} (Ref: {o.labTest.referenceRange} {o.labTest.unit})
+                {o.results[0].publishedAt ? ` • Published ${new Date(o.results[0].publishedAt).toLocaleDateString('en-IN')}` : ''}
+              </p>
+            )}
           </div>
         ))}
       </div>

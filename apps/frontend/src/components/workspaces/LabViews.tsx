@@ -45,8 +45,11 @@ export function LabOrdersView() {
         items: Array<{
           id: string;
           status: string;
+          orderedAt?: string;
+          assignedToStaffId?: string | null;
           labTest: { code: string; name: string; unit: string; referenceRange: string };
           patient: { mrn: string; firstName: string; lastName: string };
+          orderedByProvider?: { department?: { name: string }; staff?: { firstName: string; lastName: string } };
           results: Array<{ id: string; resultValue: string; unit: string; verifiedAt: string | null; publishedAt: string | null }>;
         }>;
       }>('/lab-orders?limit=50')
@@ -79,7 +82,15 @@ export function LabOrdersView() {
                   <Link href={`/lab/orders/${o.id}`} className="font-semibold text-teal-700 hover:underline">
                     {o.labTest.name} ({o.labTest.code})
                   </Link>
-                  <p className="text-xs text-slate-500">Patient: {o.patient.firstName} {o.patient.lastName} ({o.patient.mrn})</p>
+                  <p className="text-xs text-slate-500">
+                    Patient: {o.patient.firstName} {o.patient.lastName} ({o.patient.mrn}) • Order ID: <span className="font-mono">{o.id.slice(0, 8)}</span>
+                  </p>
+                  {o.orderedByProvider?.staff && (
+                    <p className="text-xs text-slate-500">
+                      Ordered by: Dr. {o.orderedByProvider.staff.firstName} {o.orderedByProvider.staff.lastName}
+                      {o.orderedByProvider.department ? ` (${o.orderedByProvider.department.name})` : ''}
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <StatusBadge status={o.status} />
@@ -127,8 +138,11 @@ export function LabOrderDetailView({ orderId }: { orderId: string }) {
         labOrder: {
           id: string;
           status: string;
+          orderedAt?: string;
+          assignedToStaffId?: string | null;
           labTest: { code: string; name: string; unit: string; referenceRange: string };
           patient: { mrn: string; firstName: string; lastName: string };
+          orderedByProvider?: { department?: { name: string }; staff?: { firstName: string; lastName: string } };
           results: Array<{ id: string; resultValue: string; unit: string; verifiedAt: string | null; publishedAt: string | null }>;
         };
       }>(`/lab-orders/${orderId}`)
