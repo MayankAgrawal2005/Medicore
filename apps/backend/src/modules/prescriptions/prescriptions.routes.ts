@@ -12,7 +12,12 @@ const listQuery = z.object({
 const itemSchema = z
   .object({
     medicationName: z.string().min(2).max(120),
-    dosage: z.string().min(1).max(64),
+    dosage: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .regex(/^[A-Za-z0-9.\s/%+-]+$/u, 'Dosage must contain valid numeric and unit characters'),
     route: z.string().min(1).max(64).optional(),
     frequency: z.string().min(1).max(64),
     durationDays: z.coerce.number().int().min(1).max(365),

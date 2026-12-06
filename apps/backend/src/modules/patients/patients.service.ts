@@ -317,6 +317,14 @@ export class PatientsService {
             chiefComplaint: true,
             startedAt: true,
             endedAt: true,
+            provider: {
+              select: {
+                id: true,
+                specialty: true,
+                department: { select: { id: true, name: true, code: true } },
+                staff: { select: { firstName: true, lastName: true } }
+              }
+            },
             diagnoses: {
               select: { id: true, icd10Code: true, description: true, isPrimary: true, diagnosedAt: true }
             },

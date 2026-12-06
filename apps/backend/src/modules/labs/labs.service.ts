@@ -54,7 +54,15 @@ export class LabsService {
         include: {
           labTest: true,
           patient: { select: { id: true, mrn: true, firstName: true, lastName: true } },
-          orderedByProvider: { select: { id: true, staff: { select: { firstName: true, lastName: true } } } },
+          orderedByProvider: {
+            select: {
+              id: true,
+              specialty: true,
+              department: { select: { id: true, name: true, code: true } },
+              staff: { select: { firstName: true, lastName: true } }
+            }
+          },
+          encounter: { select: { id: true, chiefComplaint: true, startedAt: true } },
           assignedToStaff: { select: { id: true, firstName: true, lastName: true } },
           results: {
             where: actor.role === UserRole.PATIENT ? { publishedAt: { not: null } } : undefined
@@ -73,7 +81,16 @@ export class LabsService {
       include: {
         labTest: true,
         patient: { select: { id: true, mrn: true, firstName: true, lastName: true } },
-        orderedByProvider: { select: { id: true, staffId: true } },
+        orderedByProvider: {
+          select: {
+            id: true,
+            staffId: true,
+            specialty: true,
+            department: { select: { id: true, name: true, code: true } },
+            staff: { select: { firstName: true, lastName: true } }
+          }
+        },
+        encounter: { select: { id: true, chiefComplaint: true, startedAt: true } },
         results: {
           where: actor.role === UserRole.PATIENT ? { publishedAt: { not: null } } : undefined
         }
