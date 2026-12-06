@@ -89,7 +89,10 @@ export class EncountersService {
           },
           appointment: { select: { id: true, startAt: true, endAt: true, status: true, reason: true } },
           diagnoses: true,
-          vitals: true
+          vitals: {
+            orderBy: { recordedAt: 'desc' },
+            include: { recordedByStaff: { select: { id: true, firstName: true, lastName: true } } }
+          }
         }
       }),
       this.prisma.encounter.count({ where })
@@ -205,7 +208,10 @@ export class EncountersService {
         },
         appointment: { select: { id: true, startAt: true, endAt: true, status: true, reason: true } },
         diagnoses: true,
-        vitals: { orderBy: { recordedAt: 'desc' } },
+        vitals: {
+          orderBy: { recordedAt: 'desc' },
+          include: { recordedByStaff: { select: { id: true, firstName: true, lastName: true } } }
+        },
         prescriptions: {
           where: actor.role === UserRole.PATIENT ? { status: { not: 'DRAFT' } } : undefined,
           include: { items: true },

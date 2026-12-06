@@ -354,28 +354,68 @@ export function PatientProvidersView() {
   );
 }
 
+function formatIstTime12h(iso: string) {
+  return new Date(iso).toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
+function getTodayIsoIst(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+}
+
 export function PatientBookAppointmentView() {
+  const { user } = useAuth();
   const qc = useQueryClient();
   const [providerId, setProviderId] = useState('');
-  const [date, setDate] = useState('2027-02-15');
-  const [reason, setReason] = useState('Synthetic routine consultation');
+  const [date, setDate] = useState(getTodayIsoIst);
+  const [reason, setReason] = useState('');
+  const [selectedSlot, setSelectedSlot] = useState<{ startAt: string; endAt: string; localStart: string; localEnd: string } | null>(null);
+  const [bookedSuccess, setBookedSuccess] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const providers = useQuery({
     queryKey: ['providers'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; specialty: string; staff: { firstName: string; lastName: string } }> }>('/providers?limit=50')
+      apiFetch<{
+        items: Array<{
+          id: string;
+          specialty: string;
+          consultationMinutes: number;
+          department: { id: string; name: string };
+          staff: { firstName: string; lastName: string };
+          availabilities?: Array<{ dayOfWeek: number; startTime: string; endTime: string }>;
+        }>;
+      }>('/providers?limit=50')
   });
 
   const activeProviderId = providerId || providers.data?.items[0]?.id || '';
+  const selectedProvider = (providers.data?.items ?? []).find((p) => p.id === activeProviderId);
+  const availableDaysSet = new Set((selectedProvider?.availabilities ?? []).map((a) => a.dayOfWeek));
+  const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  const upcomingDays = Array.from({ length: 14 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+    const dow = new Date(`${iso}T12:00:00+05:30`).getDay();
+    return { iso, dow, label: d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' }), available: availableDaysSet.size === 0 || availableDaysSet.has(dow) };
+  });
 
   const slots = useQuery({
     queryKey: ['slots', activeProviderId, date],
     enabled: Boolean(activeProviderId && date),
     queryFn: () =>
-      apiFetch<{ slots: Array<{ startAt: string; endAt: string; localStart: string; timezone: string }> }>(
-        `/providers/${activeProviderId}/slots?date=${date}&tz=Asia/Kolkata`
-      )
+      apiFetch<{
+        consultationMinutes?: number;
+        isOnLeave?: boolean;
+        leaveReason?: string | null;
+        slots: Array<{ startAt: string; endAt: string; localStart: string; localEnd: string; timezone: string }>;
+      }>(`/providers/${activeProviderId}/slots?date=${date}&tz=Asia/Kolkata`)
   });
 
   const bookMut = useMutation({
@@ -386,93 +426,228 @@ export function PatientBookAppointmentView() {
           providerId: activeProviderId,
           startAt: slot.startAt,
           endAt: slot.endAt,
-          reason
+          reason: reason.trim()
         })
       }),
     onSuccess: () => {
-      setFeedback({ type: 'ok', text: 'Appointment booked successfully.' });
+      setSelectedSlot(null);
+      setBookedSuccess(true);
+      setFeedback({ type: 'ok', text: 'Appointment confirmed! Your booking has been scheduled.' });
       void qc.invalidateQueries({ queryKey: ['slots'] });
       void qc.invalidateQueries({ queryKey: ['patient', 'appointments'] });
     },
     onError: (err) => {
       setFeedback({
         type: 'err',
-        text: err instanceof ApiError ? err.message : 'Could not book slot.'
+        text: err instanceof ApiError ? err.message : 'This slot is no longer available. Please choose another time.'
       });
+      void qc.invalidateQueries({ queryKey: ['slots'] });
     }
   });
 
+  const durationMins = slots.data?.consultationMinutes ?? selectedProvider?.consultationMinutes ?? 30;
+  const patientName = user?.patient ? `${user.patient.firstName} ${user.patient.lastName}` : 'Patient';
+  const selectedDayOfWeek = date ? DAY_FULL[new Date(`${date}T12:00:00+05:30`).getDay()] : '';
+
   return (
-    <div>
-      <PageHeader title="Book Synthetic Appointment" subtitle="Available slots are computed in Asia/Kolkata and stored in UTC." />
+    <div className="space-y-6">
+      <PageHeader title="Book Appointment" subtitle="Select a doctor, choose an available date and time (IST), and confirm your visit." />
       {feedback && (
         <div
           role="alert"
-          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
             feedback.type === 'ok'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
               : 'border-rose-200 bg-rose-50 text-rose-800'
           }`}
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          {bookedSuccess && (
+            <div className="flex gap-2">
+              <Link href="/patient/appointments" className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white">
+                View My Appointments
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setBookedSuccess(false);
+                  setFeedback(null);
+                  setReason('');
+                }}
+                className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800"
+              >
+                Book Another
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      <div className="mb-6 grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-3">
+      <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-3">
         <div>
-          <label htmlFor="bookProvider" className="block text-xs font-medium text-slate-600">Doctor</label>
+          <label htmlFor="bookProvider" className="block text-xs font-semibold text-slate-700">1. Select Doctor</label>
           <select
             id="bookProvider"
             value={activeProviderId}
-            onChange={(e) => setProviderId(e.target.value)}
+            onChange={(e) => {
+              setProviderId(e.target.value);
+              setSelectedSlot(null);
+            }}
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           >
             {(providers.data?.items ?? []).map((p) => (
               <option key={p.id} value={p.id}>
-                Dr. {p.staff.firstName} {p.staff.lastName} ({p.specialty})
+                Dr. {p.staff.firstName} {p.staff.lastName} — {p.specialty} ({p.department.name})
               </option>
             ))}
           </select>
+          {selectedProvider && (
+            <p className="mt-1.5 text-xs text-slate-500">
+              Available:{' '}
+              {availableDaysSet.size > 0
+                ? Array.from(availableDaysSet).map((d) => DAY_SHORT[d]).join(', ')
+                : 'No weekly hours configured'}{' '}
+              • {durationMins} min consultation
+            </p>
+          )}
         </div>
         <div>
-          <label htmlFor="bookDate" className="block text-xs font-medium text-slate-600">Date</label>
+          <label htmlFor="bookDate" className="block text-xs font-semibold text-slate-700">2. Select Date</label>
           <input
             id="bookDate"
             type="date"
+            min={getTodayIsoIst()}
             value={date}
-            onChange={(e) => setDate(e.target.value)}
+            onChange={(e) => {
+              setDate(e.target.value);
+              setSelectedSlot(null);
+            }}
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
         <div>
-          <label htmlFor="bookReason" className="block text-xs font-medium text-slate-600">Reason</label>
+          <label htmlFor="bookReason" className="block text-xs font-semibold text-slate-700">Reason for Visit</label>
           <input
             id="bookReason"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g., Routine cardiac checkup"
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </div>
       </div>
 
-      {slots.isLoading ? (
-        <LoadingSkeleton rows={3} />
-      ) : (slots.data?.slots ?? []).length === 0 ? (
-        <EmptyState title="No available slots on this date" description="Try another weekday or join the waiting list." />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {slots.data!.slots.map((s) => (
+      <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <p className="mb-2 text-xs font-semibold text-slate-600">Upcoming Dates (Next 14 Days)</p>
+        <div className="flex flex-wrap gap-2">
+          {upcomingDays.map((d) => (
             <button
-              key={s.startAt}
+              key={d.iso}
               type="button"
-              disabled={bookMut.isPending}
-              onClick={() => bookMut.mutate(s)}
-              className="rounded-lg border border-slate-200 bg-white p-3 text-left text-sm hover:border-teal-600 hover:bg-teal-50 disabled:opacity-50"
+              disabled={!d.available}
+              onClick={() => {
+                setDate(d.iso);
+                setSelectedSlot(null);
+              }}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                date === d.iso
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : d.available
+                  ? 'border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300'
+                  : 'cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300 line-through'
+              }`}
             >
-              <div className="font-semibold text-slate-900">{s.localStart.slice(11, 16)} IST</div>
-              <div className="text-xs text-slate-500">UTC: {s.startAt.slice(11, 16)}</div>
+              {DAY_SHORT[d.dow]} {d.label}
             </button>
           ))}
+        </div>
+      </div>
+
+      {slots.isLoading ? (
+        <LoadingSkeleton rows={3} />
+      ) : slots.data?.isOnLeave ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800 space-y-2">
+          <p className="font-semibold">Doctor is unavailable on {date}</p>
+          <p className="text-xs">{slots.data.leaveReason ? `Note: ${slots.data.leaveReason}` : 'Please select another available date or join the waiting list.'}</p>
+          <Link href="/patient/waitlist" className="inline-block rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white">
+            Join Waiting List
+          </Link>
+        </div>
+      ) : (slots.data?.slots ?? []).length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 text-center space-y-3">
+          <EmptyState title="No available slots on this date" description="Try another available weekday or join the waiting list." />
+          <Link href="/patient/waitlist" className="inline-block rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+            Join Waiting List
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-xs font-semibold text-slate-600">3. Select an Available Time Slot ({durationMins} min • IST)</p>
+          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {slots.data!.slots.map((s) => {
+              const isSelected = selectedSlot?.startAt === s.startAt;
+              return (
+                <button
+                  key={s.startAt}
+                  type="button"
+                  onClick={() => setSelectedSlot(s)}
+                  className={`rounded-xl border p-3.5 text-left text-sm transition ${
+                    isSelected
+                      ? 'border-blue-600 bg-blue-50 ring-2 ring-blue-200'
+                      : 'border-slate-200 bg-white hover:border-teal-600 hover:bg-teal-50'
+                  }`}
+                >
+                  <div className="font-semibold text-slate-900">
+                    {formatIstTime12h(s.startAt)} – {formatIstTime12h(s.endAt)}
+                  </div>
+                  <div className="mt-0.5 text-xs text-slate-500">{durationMins} min • IST</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {selectedSlot && selectedProvider && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <h3 className="text-lg font-bold text-slate-900">Confirm Appointment</h3>
+            <div className="space-y-2 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs text-slate-700">
+              <p><strong>Patient:</strong> {patientName}</p>
+              <p><strong>Doctor:</strong> Dr. {selectedProvider.staff.firstName} {selectedProvider.staff.lastName}</p>
+              <p><strong>Specialization &amp; Department:</strong> {selectedProvider.specialty} ({selectedProvider.department.name})</p>
+              <p><strong>Date:</strong> {date} ({selectedDayOfWeek})</p>
+              <p><strong>Time:</strong> {formatIstTime12h(selectedSlot.startAt)} – {formatIstTime12h(selectedSlot.endAt)} IST ({durationMins} min)</p>
+              <div>
+                <label htmlFor="modalReason" className="mb-1 block font-semibold text-slate-700">Reason for Visit</label>
+                <input
+                  id="modalReason"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Enter reason for visit (min 2 chars)"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={bookMut.isPending}
+                onClick={() => setSelectedSlot(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={bookMut.isPending || reason.trim().length < 2}
+                onClick={() => bookMut.mutate(selectedSlot)}
+                className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                {bookMut.isPending ? 'Confirming...' : 'Confirm Appointment'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

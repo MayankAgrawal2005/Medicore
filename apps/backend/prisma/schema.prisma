@@ -243,6 +243,7 @@ model Provider {
   staff          Staff                  @relation(fields: [staffId], references: [id], onDelete: Restrict)
   department     Department             @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   availabilities ProviderAvailability[]
+  leaves         ProviderLeave[]
   appointments   Appointment[]
   waitlists      Waitlist[]
   encounters     Encounter[]
@@ -349,6 +350,20 @@ model ProviderAvailability {
 
   @@index([providerId, dayOfWeek, isActive])
   @@map("provider_availabilities")
+}
+
+model ProviderLeave {
+  id         String   @id @default(uuid()) @db.Uuid
+  providerId String   @map("provider_id") @db.Uuid
+  leaveDate  String   @map("leave_date") @db.VarChar(10) // YYYY-MM-DD in provider timezone
+  reason     String?  @db.VarChar(255)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@unique([providerId, leaveDate])
+  @@index([providerId, leaveDate])
+  @@map("provider_leaves")
 }
 
 model Appointment {

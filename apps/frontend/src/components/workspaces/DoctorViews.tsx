@@ -56,7 +56,11 @@ export function DoctorScheduleView() {
   const [dayOfWeek, setDayOfWeek] = useState(1);
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('17:00');
+  const [editSlot, setEditSlot] = useState<{ id: string; startTime: string; endTime: string } | null>(null);
+  const [leaveDate, setLeaveDate] = useState('');
+  const [leaveReason, setLeaveReason] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const providers = useQuery({
@@ -66,6 +70,7 @@ export function DoctorScheduleView() {
         items: Array<{
           id: string;
           timezone: string;
+          consultationMinutes: number;
           staff: { id: string; firstName: string; lastName: string };
         }>;
       }>('/providers?limit=100')
@@ -78,8 +83,17 @@ export function DoctorScheduleView() {
     enabled: Boolean(myProvider?.id),
     queryFn: () =>
       apiFetch<{
-        items: Array<{ id: string; dayOfWeek: number; startTime: string; endTime: string; timezone: string; isActive: boolean }>;
+        availabilities: Array<{ id: string; dayOfWeek: number; startTime: string; endTime: string; timezone: string; isActive: boolean }>;
       }>(`/providers/${myProvider!.id}/availability`)
+  });
+
+  const leaves = useQuery({
+    queryKey: ['doc', 'leaves', myProvider?.id],
+    enabled: Boolean(myProvider?.id),
+    queryFn: () =>
+      apiFetch<{
+        leaves: Array<{ id: string; leaveDate: string; reason?: string | null }>;
+      }>(`/providers/${myProvider!.id}/leaves`)
   });
 
   const { data, isLoading } = useQuery({
@@ -98,37 +112,89 @@ export function DoctorScheduleView() {
           dayOfWeek: Number(dayOfWeek),
           startTime,
           endTime,
-          timezone: myProvider?.timezone || 'Asia/Kolkata'
+          timezone: 'Asia/Kolkata'
         })
       }),
     onSuccess: () => {
-      setMsg({ type: 'ok', text: 'Availability slot added.' });
+      setMsg({ type: 'ok', text: 'Availability period added.' });
       void qc.invalidateQueries({ queryKey: ['doc', 'availability'] });
     },
     onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to add availability' })
   });
 
-  const toggleAvailMut = useMutation({
-    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
-      apiFetch(`/providers/${myProvider!.id}/availability/${id}`, {
+  const updateAvailMut = useMutation({
+    mutationFn: (payload: { id: string; isActive?: boolean; startTime?: string; endTime?: string }) =>
+      apiFetch<{ availability: { warning?: string } }>(`/providers/${myProvider!.id}/availability/${payload.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ isActive })
+        body: JSON.stringify({
+          ...(payload.isActive !== undefined ? { isActive: payload.isActive } : {}),
+          ...(payload.startTime ? { startTime: payload.startTime } : {}),
+          ...(payload.endTime ? { endTime: payload.endTime } : {})
+        })
       }),
-    onSuccess: () => {
-      setMsg({ type: 'ok', text: 'Availability updated.' });
+    onSuccess: (res) => {
+      setEditSlot(null);
+      setMsg({
+        type: 'ok',
+        text: res.availability?.warning ? `Schedule updated. Warning: ${res.availability.warning}` : 'Schedule updated.'
+      });
       void qc.invalidateQueries({ queryKey: ['doc', 'availability'] });
     },
     onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Update failed' })
   });
 
+  const deleteAvailMut = useMutation({
+    mutationFn: (availabilityId: string) =>
+      apiFetch(`/providers/${myProvider!.id}/availability/${availabilityId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setMsg({ type: 'ok', text: 'Availability period removed.' });
+      void qc.invalidateQueries({ queryKey: ['doc', 'availability'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Cannot remove availability period' })
+  });
+
+  const addLeaveMut = useMutation({
+    mutationFn: () =>
+      apiFetch<{ warning?: string }>(`/providers/${myProvider!.id}/leaves`, {
+        method: 'POST',
+        body: JSON.stringify({ leaveDate, reason: leaveReason.trim() || undefined })
+      }),
+    onSuccess: (res) => {
+      setLeaveDate('');
+      setLeaveReason('');
+      setMsg({
+        type: 'ok',
+        text: res.warning ? `Date marked unavailable. Warning: ${res.warning}` : 'Date marked unavailable.'
+      });
+      void qc.invalidateQueries({ queryKey: ['doc', 'leaves'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to mark leave date' })
+  });
+
+  const deleteLeaveMut = useMutation({
+    mutationFn: (leaveId: string) => apiFetch(`/providers/${myProvider!.id}/leaves/${leaveId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      setMsg({ type: 'ok', text: 'Leave date removed.' });
+      void qc.invalidateQueries({ queryKey: ['doc', 'leaves'] });
+    },
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to remove leave date' })
+  });
+
   const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
   const tz = myProvider?.timezone || 'Asia/Kolkata';
-  const filteredAppts = (data?.items ?? []).filter((a) => !dateFilter || a.startAt.startsWith(dateFilter));
+  const durationMins = myProvider?.consultationMinutes ?? 30;
+  const allAvails = availability.data?.availabilities ?? [];
+  const filteredAppts = (data?.items ?? []).filter((a) => {
+    if (dateFilter && !a.startAt.startsWith(dateFilter)) return false;
+    if (statusFilter && a.status !== statusFilter) return false;
+    return true;
+  });
 
   if (isLoading) return <LoadingSkeleton rows={3} />;
   return (
     <div className="space-y-6">
-      <PageHeader title="My Schedule & Availability" subtitle={`Manage clinic availability and booked appointments (${tz}).`} />
+      <PageHeader title="My Weekly Schedule & Availability" subtitle="Configure weekly clinic hours, leave dates, and view booked appointments (IST)." />
       {msg && (
         <p className={`rounded-xl border p-3 text-sm ${msg.type === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
           {msg.text}
@@ -136,48 +202,140 @@ export function DoctorScheduleView() {
       )}
 
       {myProvider && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-slate-800">Add Weekly Availability ({tz})</h3>
-          <div className="grid gap-3 sm:grid-cols-4">
-            <select value={dayOfWeek} onChange={(e) => setDayOfWeek(Number(e.target.value))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              {DAY_NAMES.map((d, idx) => (
-                <option key={d} value={idx}>{d}</option>
-              ))}
-            </select>
-            <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <button
-              type="button"
-              disabled={addAvailMut.isPending}
-              onClick={() => addAvailMut.mutate()}
-              className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-            >
-              {addAvailMut.isPending ? 'Adding...' : 'Add Availability'}
-            </button>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {(availability.data?.items ?? []).map((av) => (
-              <div key={av.id} className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-                <div>
-                  <span className="font-semibold">{DAY_NAMES[av.dayOfWeek]}</span> • {av.startTime} – {av.endTime} ({av.timezone})
-                </div>
+        <>
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-800">Weekly Availability (Monday – Sunday • {tz})</h3>
+              <span className="text-xs text-slate-500">Slot duration: {durationMins} min</span>
+            </div>
+
+            <div className="grid gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3 sm:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">Day of Week</label>
+                <select value={dayOfWeek} onChange={(e) => setDayOfWeek(Number(e.target.value))} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs">
+                  {WEEK_ORDER.map((idx) => (
+                    <option key={idx} value={idx}>{DAY_NAMES[idx]}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">Start Time (IST)</label>
+                <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs" />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">End Time (IST)</label>
+                <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs" />
+              </div>
+              <div className="flex items-end">
                 <button
                   type="button"
-                  onClick={() => toggleAvailMut.mutate({ id: av.id, isActive: !av.isActive })}
-                  className={`rounded px-2 py-1 font-medium ${av.isActive ? 'border border-amber-300 text-amber-800 hover:bg-amber-50' : 'bg-emerald-700 text-white'}`}
+                  disabled={addAvailMut.isPending}
+                  onClick={() => addAvailMut.mutate()}
+                  className="w-full rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                 >
-                  {av.isActive ? 'Deactivate' : 'Activate'}
+                  {addAvailMut.isPending ? 'Adding...' : '+ Add Period'}
                 </button>
               </div>
-            ))}
+            </div>
+
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {WEEK_ORDER.map((dow) => {
+                const daySlots = allAvails.filter((a) => a.dayOfWeek === dow);
+                const hasActive = daySlots.some((s) => s.isActive);
+                return (
+                  <div key={dow} className="flex flex-wrap items-start justify-between gap-3 p-3.5">
+                    <div className="min-w-[140px]">
+                      <p className="text-sm font-semibold text-slate-900">{DAY_NAMES[dow]}</p>
+                      <span className={`inline-block mt-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${hasActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                        {hasActive ? 'Available' : 'Unavailable'}
+                      </span>
+                    </div>
+                    <div className="flex-1 space-y-2">
+                      {daySlots.length === 0 ? (
+                        <p className="text-xs text-slate-400">No availability periods configured.</p>
+                      ) : (
+                        daySlots.map((av) => (
+                          <div key={av.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                            {editSlot?.id === av.id ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input type="time" value={editSlot.startTime} onChange={(e) => setEditSlot({ ...editSlot, startTime: e.target.value })} className="rounded border border-slate-300 bg-white px-2 py-1" />
+                                <span>to</span>
+                                <input type="time" value={editSlot.endTime} onChange={(e) => setEditSlot({ ...editSlot, endTime: e.target.value })} className="rounded border border-slate-300 bg-white px-2 py-1" />
+                                <button type="button" onClick={() => updateAvailMut.mutate({ id: av.id, startTime: editSlot.startTime, endTime: editSlot.endTime })} className="rounded bg-blue-600 px-2.5 py-1 font-semibold text-white">Save</button>
+                                <button type="button" onClick={() => setEditSlot(null)} className="rounded border border-slate-300 bg-white px-2 py-1">Cancel</button>
+                              </div>
+                            ) : (
+                              <div>
+                                <span className="font-semibold text-slate-800">{av.startTime} – {av.endTime}</span>
+                                <span className="text-slate-500"> ({av.timezone} • {durationMins}m slots)</span>
+                                <span className={`ml-2 font-semibold ${av.isActive ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                  • {av.isActive ? 'Active' : 'Inactive'}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex flex-wrap gap-1.5">
+                              <button type="button" onClick={() => setEditSlot({ id: av.id, startTime: av.startTime, endTime: av.endTime })} className="rounded border border-slate-300 bg-white px-2 py-1 font-medium text-slate-700">Edit</button>
+                              <button
+                                type="button"
+                                onClick={() => updateAvailMut.mutate({ id: av.id, isActive: !av.isActive })}
+                                className={`rounded px-2 py-1 font-medium ${av.isActive ? 'border border-amber-300 text-amber-800' : 'bg-emerald-700 text-white'}`}
+                              >
+                                {av.isActive ? 'Deactivate' : 'Activate'}
+                              </button>
+                              <button type="button" onClick={() => deleteAvailMut.mutate(av.id)} className="rounded border border-rose-200 px-2 py-1 text-rose-700 hover:bg-rose-50">Remove</button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-slate-800">Mark Specific Dates Unavailable / Leave</h3>
+            <div className="flex flex-wrap gap-3">
+              <input type="date" value={leaveDate} onChange={(e) => setLeaveDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <input value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} placeholder="Optional reason (e.g., Medical conference)" className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+              <button
+                type="button"
+                disabled={addLeaveMut.isPending || !leaveDate}
+                onClick={() => addLeaveMut.mutate()}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                Mark Unavailable
+              </button>
+            </div>
+            {(leaves.data?.leaves ?? []).length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {leaves.data!.leaves.map((lv) => (
+                  <span key={lv.id} className="inline-flex items-center gap-2 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs text-rose-800">
+                    {lv.leaveDate}{lv.reason ? ` (${lv.reason})` : ''}
+                    <button type="button" onClick={() => deleteLeaveMut.mutate(lv.id)} className="font-bold hover:text-rose-950">×</button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-800">Booked Appointments</h3>
-          <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
+          <h3 className="text-sm font-semibold text-slate-800">Booked Appointments ({tz})</h3>
+          <div className="flex flex-wrap gap-2">
+            <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs" />
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs">
+              <option value="">All Statuses</option>
+              <option value="SCHEDULED">SCHEDULED</option>
+              <option value="CONFIRMED">CONFIRMED</option>
+              <option value="CHECKED_IN">CHECKED_IN</option>
+              <option value="IN_PROGRESS">IN_PROGRESS</option>
+              <option value="COMPLETED">COMPLETED</option>
+            </select>
+          </div>
         </div>
         {filteredAppts.length === 0 ? (
           <EmptyState title="No scheduled appointments" />
@@ -187,7 +345,7 @@ export function DoctorScheduleView() {
               <div>
                 <p className="font-medium">{a.patient.firstName} {a.patient.lastName} ({a.patient.mrn})</p>
                 <p className="text-xs text-slate-500">
-                  {new Date(a.startAt).toLocaleString('en-IN', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' })} — {new Date(a.endAt).toLocaleTimeString('en-IN', { timeZone: tz, timeStyle: 'short' })}
+                  {new Date(a.startAt).toLocaleString('en-IN', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' })} — {new Date(a.endAt).toLocaleTimeString('en-IN', { timeZone: tz, timeStyle: 'short' })} IST
                 </p>
               </div>
               <StatusBadge status={a.status} />
@@ -403,7 +561,16 @@ export function DoctorEncountersView() {
           consentGranted?: boolean;
           patient: { id: string; firstName: string; lastName: string; mrn: string; careAssignments?: Array<{ role: string }> };
           appointment?: { id: string; startAt: string; endAt: string; status: string; reason: string } | null;
-          vitals: Array<{ id: string; recordedAt: string; temperatureCelsius?: number; systolicBp?: number; diastolicBp?: number; heartRateBpm?: number; spo2Percent?: number }>;
+          vitals: Array<{
+            id: string;
+            recordedAt: string;
+            temperatureCelsius?: number;
+            systolicBp?: number;
+            diastolicBp?: number;
+            heartRateBpm?: number;
+            spo2Percent?: number;
+            recordedByStaff?: { id: string; firstName: string; lastName: string } | null;
+          }>;
           diagnoses: Array<{ id: string; icd10Code: string; description: string; isPrimary: boolean }>;
           prescriptions: Array<{ id: string; status: string; createdAt: string; items: Array<{ id: string; medicationName: string; dosage: string; frequency: string; durationDays: number }> }>;
           labOrders: Array<{ id: string; status: string; priority: string; labTest: { name: string; code: string; unit: string; referenceRange: string }; results: Array<{ id: string; resultValue: string; unit: string; isAbnormal: boolean; publishedAt: string | null }> }>;
@@ -682,8 +849,23 @@ export function DoctorEncountersView() {
                     <EmptyState title="No vitals recorded yet" description="Nurses can claim this consultation and record vitals." />
                   ) : (
                     enc.vitals.map((v) => (
-                      <div key={v.id} className="rounded-lg border border-slate-200 p-3 text-xs">
-                        Temp: <strong>{v.temperatureCelsius ?? '—'}°C</strong> • BP: <strong>{v.systolicBp ?? '—'}/{v.diastolicBp ?? '—'}</strong> • HR: <strong>{v.heartRateBpm ?? '—'} bpm</strong> • SpO2: <strong>{v.spo2Percent ?? '—'}%</strong>
+                      <div key={v.id} className="rounded-lg border border-slate-200 p-3 text-xs space-y-1">
+                        <div>
+                          Temp: <strong>{v.temperatureCelsius ?? '—'} °C</strong> • BP: <strong>{v.systolicBp ?? '—'}/{v.diastolicBp ?? '—'} mmHg</strong> • HR: <strong>{v.heartRateBpm ?? '—'} bpm</strong> • SpO2: <strong>{v.spo2Percent ?? '—'}%</strong>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Recorded by{' '}
+                          <span className="font-medium text-slate-700">
+                            {v.recordedByStaff ? `${v.recordedByStaff.firstName} ${v.recordedByStaff.lastName}` : 'Nursing Staff'}
+                          </span>
+                          {' • '}
+                          {new Date(v.recordedAt).toLocaleString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
+                            dateStyle: 'medium',
+                            timeStyle: 'short'
+                          })}{' '}
+                          IST
+                        </div>
                       </div>
                     ))
                   )}

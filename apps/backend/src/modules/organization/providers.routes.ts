@@ -38,6 +38,15 @@ const slotsQuery = z.object({
   tz: z.string().max(64).optional()
 });
 
+const leaveSchema = z
+  .object({
+    leaveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    reason: z.string().max(255).optional()
+  })
+  .strict();
+
+const leaveParams = z.object({ id: z.string().uuid(), leaveId: z.string().uuid() });
+
 export const providersRouter = Router();
 
 providersRouter.get('/', requireAuth, async (req, res, next) => {
@@ -133,3 +142,44 @@ providersRouter.get('/:id/slots', requireAuth, async (req, res, next) => {
     next(err);
   }
 });
+
+providersRouter.get('/:id/leaves', requireAuth, async (req, res, next) => {
+  try {
+    const { id } = idParam.parse(req.params);
+    const leaves = await organizationService.listLeaves(id);
+    sendSuccess(res, { leaves });
+  } catch (err) {
+    next(err);
+  }
+});
+
+providersRouter.post(
+  '/:id/leaves',
+  requireAuth,
+  requireRoles([UserRole.DOCTOR, UserRole.HOSPITAL_ADMIN]),
+  async (req, res, next) => {
+    try {
+      const { id } = idParam.parse(req.params);
+      const input = leaveSchema.parse(req.body);
+      const result = await organizationService.createLeave(req.authUser!, id, input, req.requestId);
+      sendSuccess(res, result, 201);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+providersRouter.delete(
+  '/:id/leaves/:leaveId',
+  requireAuth,
+  requireRoles([UserRole.DOCTOR, UserRole.HOSPITAL_ADMIN]),
+  async (req, res, next) => {
+    try {
+      const { id, leaveId } = leaveParams.parse(req.params);
+      await organizationService.deleteLeave(req.authUser!, id, leaveId, req.requestId);
+      sendSuccess(res, { deleted: true });
+    } catch (err) {
+      next(err);
+    }
+  }
+);

@@ -181,6 +181,17 @@ export class AppointmentsService {
       );
     }
 
+    const providerZone = provider.timezone || DEFAULT_HOSPITAL_TIMEZONE;
+    const localBookDate = DateTime.fromJSDate(startAt, { zone: 'utc' }).setZone(providerZone).toISODate();
+    if (localBookDate) {
+      const onLeave = await this.prisma.providerLeave.findUnique({
+        where: { providerId_leaveDate: { providerId: input.providerId, leaveDate: localBookDate } }
+      });
+      if (onLeave) {
+        throw new ConflictError('Doctor is unavailable on the selected date', 'PROVIDER_ON_LEAVE');
+      }
+    }
+
     try {
       const result = await idempotencyService.execute({
         actorUserId: actor.userId,

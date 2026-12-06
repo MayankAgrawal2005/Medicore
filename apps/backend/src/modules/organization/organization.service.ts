@@ -1048,7 +1048,12 @@ export class OrganizationService {
           timezone: true,
           isAcceptingPatients: true,
           department: { select: { id: true, code: true, name: true } },
-          staff: { select: { id: true, firstName: true, lastName: true } }
+          staff: { select: { id: true, firstName: true, lastName: true } },
+          availabilities: {
+            where: { isActive: true },
+            orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
+            select: { dayOfWeek: true, startTime: true, endTime: true, timezone: true }
+          }
         }
       }),
       this.prisma.provider.count({ where })
@@ -1114,6 +1119,20 @@ export class OrganizationService {
     }
 
     const tz = assertValidTimeZone(input.timezone ?? provider.timezone ?? DEFAULT_HOSPITAL_TIMEZONE);
+    const newStartMin = start.hour * 60 + start.minute;
+    const newEndMin = end.hour * 60 + end.minute;
+
+    const sameDayAvails = await this.prisma.providerAvailability.findMany({
+      where: { providerId, dayOfWeek: input.dayOfWeek, isActive: true }
+    });
+    const hasOverlap = sameDayAvails.some((av) => {
+      const es = parseTimeString(av.startTime);
+      const ee = parseTimeString(av.endTime);
+      return newStartMin < ee.hour * 60 + ee.minute && newEndMin > es.hour * 60 + es.minute;
+    });
+    if (hasOverlap) {
+      throw new ConflictError('Availability overlaps with an existing active period on this day');
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const avail = await tx.providerAvailability.create({
@@ -1169,6 +1188,44 @@ export class OrganizationService {
       throw new BadRequestError('endTime must be after startTime');
     }
     const tz = input.timezone ? assertValidTimeZone(input.timezone) : undefined;
+    const nextIsActive = input.isActive ?? existing.isActive;
+
+    if (nextIsActive) {
+      const sMin = s.hour * 60 + s.minute;
+      const eMin = e.hour * 60 + e.minute;
+      const others = await this.prisma.providerAvailability.findMany({
+        where: { providerId, dayOfWeek: existing.dayOfWeek, isActive: true, id: { not: availabilityId } }
+      });
+      const overlaps = others.some((av) => {
+        const es = parseTimeString(av.startTime);
+        const ee = parseTimeString(av.endTime);
+        return sMin < ee.hour * 60 + ee.minute && eMin > es.hour * 60 + es.minute;
+      });
+      if (overlaps) {
+        throw new ConflictError('Updated period overlaps with another active period on this day');
+      }
+    }
+
+    const futureAppts = await this.prisma.appointment.findMany({
+      where: {
+        providerId,
+        startAt: { gte: new Date() },
+        status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_PROGRESS] }
+      },
+      select: { startAt: true }
+    });
+    const availZone = tz ?? existing.timezone ?? DEFAULT_HOSPITAL_TIMEZONE;
+    const conflictingAppointmentsCount = futureAppts.filter((a) => {
+      const local = DateTime.fromJSDate(a.startAt, { zone: 'utc' }).setZone(availZone);
+      if (local.weekday % 7 !== existing.dayOfWeek) return false;
+      const apptMin = local.hour * 60 + local.minute;
+      const oldS = parseTimeString(existing.startTime);
+      const oldE = parseTimeString(existing.endTime);
+      const wasInOld = apptMin >= oldS.hour * 60 + oldS.minute && apptMin < oldE.hour * 60 + oldE.minute;
+      if (!wasInOld) return false;
+      if (!nextIsActive) return true;
+      return apptMin < s.hour * 60 + s.minute || apptMin >= e.hour * 60 + e.minute;
+    }).length;
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.providerAvailability.update({
@@ -1187,7 +1244,95 @@ export class OrganizationService {
         },
         { tx }
       );
-      return updated;
+      return Object.assign(updated, {
+        conflictingAppointmentsCount,
+        ...(conflictingAppointmentsCount > 0
+          ? {
+              warning: `${conflictingAppointmentsCount} existing appointment(s) fall within the changed period and were preserved.`
+            }
+          : {})
+      });
+    });
+  }
+
+  async listLeaves(providerId: string) {
+    const provider = await this.prisma.provider.findUnique({ where: { id: providerId } });
+    if (!provider) throw new NotFoundError('Provider not found');
+    return this.prisma.providerLeave.findMany({
+      where: { providerId },
+      orderBy: { leaveDate: 'asc' }
+    });
+  }
+
+  async createLeave(
+    actor: AuthenticatedUser,
+    providerId: string,
+    input: { leaveDate: string; reason?: string },
+    requestId: string
+  ) {
+    const provider = await this.prisma.provider.findUnique({ where: { id: providerId } });
+    if (!provider) throw new NotFoundError('Provider not found');
+    if (actor.role !== UserRole.HOSPITAL_ADMIN && actor.staffId !== provider.staffId) {
+      throw new ForbiddenError('Not authorized to modify this provider schedule');
+    }
+    const tz = provider.timezone || DEFAULT_HOSPITAL_TIMEZONE;
+    const day = DateTime.fromISO(input.leaveDate, { zone: tz });
+    if (!day.isValid) throw new BadRequestError('Invalid leaveDate');
+
+    const dayStartUtc = day.startOf('day').toUTC().toJSDate();
+    const dayEndUtc = day.endOf('day').toUTC().toJSDate();
+    const conflictingAppointmentsCount = await this.prisma.appointment.count({
+      where: {
+        providerId,
+        startAt: { lt: dayEndUtc },
+        endAt: { gt: dayStartUtc },
+        status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_PROGRESS] }
+      }
+    });
+
+    const existing = await this.prisma.providerLeave.findUnique({
+      where: { providerId_leaveDate: { providerId, leaveDate: input.leaveDate } }
+    });
+    if (existing) throw new ConflictError('This date is already marked as unavailable');
+
+    const leave = await this.prisma.providerLeave.create({
+      data: { providerId, leaveDate: input.leaveDate, reason: input.reason?.trim() }
+    });
+    await auditService.record({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      action: 'PROVIDER_LEAVE_CREATE',
+      resourceType: 'PROVIDER_LEAVE',
+      resourceId: leave.id,
+      outcome: AuditOutcome.ALLOW,
+      requestId
+    });
+    return {
+      leave,
+      conflictingAppointmentsCount,
+      ...(conflictingAppointmentsCount > 0
+        ? { warning: `${conflictingAppointmentsCount} existing appointment(s) on this date were preserved.` }
+        : {})
+    };
+  }
+
+  async deleteLeave(actor: AuthenticatedUser, providerId: string, leaveId: string, requestId: string) {
+    const provider = await this.prisma.provider.findUnique({ where: { id: providerId } });
+    if (!provider) throw new NotFoundError('Provider not found');
+    if (actor.role !== UserRole.HOSPITAL_ADMIN && actor.staffId !== provider.staffId) {
+      throw new ForbiddenError('Not authorized to modify this provider schedule');
+    }
+    const existing = await this.prisma.providerLeave.findUnique({ where: { id: leaveId } });
+    if (!existing || existing.providerId !== providerId) throw new NotFoundError('Leave entry not found');
+    await this.prisma.providerLeave.delete({ where: { id: leaveId } });
+    await auditService.record({
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      action: 'PROVIDER_LEAVE_DELETE',
+      resourceType: 'PROVIDER_LEAVE',
+      resourceId: leaveId,
+      outcome: AuditOutcome.ALLOW,
+      requestId
     });
   }
 
@@ -1239,6 +1384,21 @@ export class OrganizationService {
     const targetDay = DateTime.fromISO(dateIso, { zone: displayZone });
     if (!targetDay.isValid) {
       throw new BadRequestError('Invalid date format (expected YYYY-MM-DD)');
+    }
+
+    const isOnLeave = await this.prisma.providerLeave.findUnique({
+      where: { providerId_leaveDate: { providerId, leaveDate: dateIso } }
+    });
+    if (isOnLeave) {
+      return {
+        providerId,
+        date: dateIso,
+        timezone: displayZone,
+        consultationMinutes: provider.consultationMinutes,
+        isOnLeave: true,
+        leaveReason: isOnLeave.reason ?? null,
+        slots: []
+      };
     }
 
     const dayStartUtc = targetDay.startOf('day').toUTC().toJSDate();
@@ -1300,7 +1460,14 @@ export class OrganizationService {
       }
     }
 
-    return { providerId, date: dateIso, timezone: displayZone, slots };
+    return {
+      providerId,
+      date: dateIso,
+      timezone: displayZone,
+      consultationMinutes: provider.consultationMinutes,
+      isOnLeave: false,
+      slots
+    };
   }
 
   // --------------------------------------------------------------------------

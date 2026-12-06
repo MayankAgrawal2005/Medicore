@@ -95,12 +95,12 @@ export function NurseAppointmentsView() {
 export function NurseVitalsView() {
   const qc = useQueryClient();
   const [encId, setEncId] = useState('');
-  const [temp, setTemp] = useState('36.8');
-  const [sys, setSys] = useState('120');
-  const [dia, setDia] = useState('80');
-  const [hr, setHr] = useState('72');
-  const [spo2, setSpo2] = useState('98');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [temp, setTemp] = useState('');
+  const [sys, setSys] = useState('');
+  const [dia, setDia] = useState('');
+  const [hr, setHr] = useState('');
+  const [spo2, setSpo2] = useState('');
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const encounters = useQuery({
     queryKey: ['nurse', 'encounters-list'],
@@ -109,70 +109,148 @@ export function NurseVitalsView() {
         items: Array<{
           id: string;
           status: string;
+          startedAt: string;
           chiefComplaint: string;
           patient: { firstName: string; lastName: string; mrn?: string; careAssignments?: Array<{ id: string }> };
+          provider?: { specialty: string; staff: { firstName: string; lastName: string } };
           appointment?: { startAt: string; reason: string } | null;
-          vitals: Array<{ id: string; temperatureCelsius?: number; systolicBp?: number; diastolicBp?: number; heartRateBpm?: number; spo2Percent?: number }>;
+          vitals: Array<{
+            id: string;
+            recordedAt: string;
+            temperatureCelsius?: number;
+            systolicBp?: number;
+            diastolicBp?: number;
+            heartRateBpm?: number;
+            spo2Percent?: number;
+            recordedByStaff?: { firstName: string; lastName: string } | null;
+          }>;
         }>;
       }>('/encounters?limit=50')
   });
 
   const claimedEncounters = (encounters.data?.items ?? []).filter((e) => (e.patient.careAssignments?.length ?? 0) > 0);
   const activeEnc = encId || claimedEncounters.find((e) => e.status !== 'COMPLETED')?.id || claimedEncounters[0]?.id || '';
+  const selectedEncounter = claimedEncounters.find((e) => e.id === activeEnc);
 
   const claimMut = useMutation({
     mutationFn: (id: string) => apiFetch(`/encounters/${id}/claim-nurse`, { method: 'POST', body: JSON.stringify({}) }),
     onSuccess: (_res, id) => {
       setEncId(id);
-      setMsg('Consultation claimed into your nursing queue.');
+      setMsg({ type: 'ok', text: 'Consultation claimed into your nursing queue.' });
       void qc.invalidateQueries({ queryKey: ['nurse'] });
     },
-    onError: (e) => setMsg(e instanceof ApiError ? e.message : 'Failed to claim consultation')
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to claim consultation' })
   });
 
   const vitalsMut = useMutation({
-    mutationFn: () =>
-      apiFetch(`/encounters/${activeEnc}/vitals`, {
+    mutationFn: () => {
+      const payload: Record<string, number> = {};
+      if (temp.trim()) payload.temperatureCelsius = Number(temp);
+      if (sys.trim()) payload.systolicBp = Number(sys);
+      if (dia.trim()) payload.diastolicBp = Number(dia);
+      if (hr.trim()) payload.heartRateBpm = Number(hr);
+      if (spo2.trim()) payload.spo2Percent = Number(spo2);
+      if (Object.keys(payload).length === 0) {
+        throw new ApiError(400, 'BAD_REQUEST', 'Enter at least one vital sign measurement.');
+      }
+      return apiFetch(`/encounters/${activeEnc}/vitals`, {
         method: 'POST',
-        body: JSON.stringify({
-          temperatureCelsius: Number(temp),
-          systolicBp: Number(sys),
-          diastolicBp: Number(dia),
-          heartRateBpm: Number(hr),
-          spo2Percent: Number(spo2)
-        })
-      }),
+        body: JSON.stringify(payload)
+      });
+    },
     onSuccess: () => {
-      setMsg('Patient vitals recorded and shared with the consulting doctor.');
+      setTemp('');
+      setSys('');
+      setDia('');
+      setHr('');
+      setSpo2('');
+      setMsg({ type: 'ok', text: 'Patient vitals recorded and shared with the consulting doctor.' });
       void qc.invalidateQueries({ queryKey: ['nurse', 'encounters-list'] });
     },
-    onError: (e) => setMsg(e instanceof ApiError ? e.message : 'Failed to record vitals')
+    onError: (e) => setMsg({ type: 'err', text: e instanceof ApiError ? e.message : 'Failed to record vitals' })
   });
 
   if (encounters.isLoading) return <LoadingSkeleton rows={3} />;
 
   return (
-    <div>
-      <PageHeader title="Nursing Work Queue & Vitals" subtitle="Claim department consultations and record patient vitals." />
-      {msg && <p className="mb-4 rounded-lg bg-slate-100 p-3 text-sm">{msg}</p>}
+    <div className="space-y-6">
+      <PageHeader title="Nursing Work Queue & Vitals" subtitle="Claim department consultations and record patient vital signs." />
+      {msg && (
+        <p className={`rounded-xl border p-3 text-sm ${msg.type === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
+          {msg.text}
+        </p>
+      )}
 
       {claimedEncounters.length === 0 ? (
-        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
           Claim a checked-in consultation below to record patient vitals.
         </div>
       ) : (
-        <div className="mb-6 grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-6">
-          <select value={activeEnc} onChange={(e) => setEncId(e.target.value)} className="sm:col-span-2 rounded border border-slate-300 px-2 py-2 text-xs">
-            {claimedEncounters.map((e) => (
-              <option key={e.id} value={e.id}>{e.patient.firstName} {e.patient.lastName} — {e.chiefComplaint} ({e.status})</option>
-            ))}
-          </select>
-          <input value={temp} onChange={(e) => setTemp(e.target.value)} placeholder="Temp °C" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-          <input value={sys} onChange={(e) => setSys(e.target.value)} placeholder="Sys BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-          <input value={dia} onChange={(e) => setDia(e.target.value)} placeholder="Dia BP" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-          <input value={hr} onChange={(e) => setHr(e.target.value)} placeholder="HR bpm" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-          <input value={spo2} onChange={(e) => setSpo2(e.target.value)} placeholder="SpO2 %" className="rounded border border-slate-300 px-2 py-2 text-xs" />
-          <button type="button" disabled={vitalsMut.isPending || !activeEnc} onClick={() => vitalsMut.mutate()} className="rounded bg-teal-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div>
+            <label htmlFor="nurseEncSelect" className="mb-1 block text-xs font-semibold text-slate-700">
+              Patient &amp; Consultation
+            </label>
+            <select
+              id="nurseEncSelect"
+              value={activeEnc}
+              onChange={(e) => setEncId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            >
+              {claimedEncounters.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.patient.firstName} {e.patient.lastName} ({e.patient.mrn ?? '—'}) — {e.chiefComplaint} ({e.status})
+                </option>
+              ))}
+            </select>
+            {selectedEncounter && (
+              <p className="mt-1.5 text-xs text-slate-500">
+                Assigned Doctor:{' '}
+                <strong>
+                  {selectedEncounter.provider?.staff
+                    ? `Dr. ${selectedEncounter.provider.staff.firstName} ${selectedEncounter.provider.staff.lastName}`
+                    : '—'}
+                </strong>{' '}
+                • Consultation Date:{' '}
+                {new Date(selectedEncounter.startedAt).toLocaleString('en-IN', {
+                  timeZone: 'Asia/Kolkata',
+                  dateStyle: 'medium',
+                  timeStyle: 'short'
+                })}{' '}
+                IST
+              </p>
+            )}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-5">
+            <div>
+              <label htmlFor="vTemp" className="mb-1 block text-xs font-semibold text-slate-700">Body Temperature (°C)</label>
+              <input id="vTemp" type="number" step="0.1" min={30} max={45} value={temp} onChange={(e) => setTemp(e.target.value)} placeholder="e.g., 37.0" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label htmlFor="vSys" className="mb-1 block text-xs font-semibold text-slate-700">Systolic BP (mmHg)</label>
+              <input id="vSys" type="number" min={40} max={300} value={sys} onChange={(e) => setSys(e.target.value)} placeholder="e.g., 120" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label htmlFor="vDia" className="mb-1 block text-xs font-semibold text-slate-700">Diastolic BP (mmHg)</label>
+              <input id="vDia" type="number" min={20} max={200} value={dia} onChange={(e) => setDia(e.target.value)} placeholder="e.g., 80" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label htmlFor="vHr" className="mb-1 block text-xs font-semibold text-slate-700">Heart Rate (bpm)</label>
+              <input id="vHr" type="number" min={20} max={250} value={hr} onChange={(e) => setHr(e.target.value)} placeholder="e.g., 72" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label htmlFor="vSpo2" className="mb-1 block text-xs font-semibold text-slate-700">Oxygen Saturation (%)</label>
+              <input id="vSpo2" type="number" min={50} max={100} value={spo2} onChange={(e) => setSpo2(e.target.value)} placeholder="e.g., 98" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={vitalsMut.isPending || !activeEnc}
+            onClick={() => vitalsMut.mutate()}
+            className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+          >
             {vitalsMut.isPending ? 'Saving...' : 'Record Vitals'}
           </button>
         </div>
@@ -182,15 +260,21 @@ export function NurseVitalsView() {
         {(encounters.data?.items ?? []).map((e) => {
           const isClaimed = (e.patient.careAssignments?.length ?? 0) > 0;
           return (
-            <div key={e.id} className="rounded-xl border border-slate-200 bg-white p-4">
+            <div key={e.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="font-semibold">{e.patient.firstName} {e.patient.lastName} {e.patient.mrn ? `(${e.patient.mrn})` : ''} — {e.chiefComplaint}</p>
-                  {e.appointment && (
-                    <p className="text-xs text-slate-500">
-                      Appointment: {new Date(e.appointment.startAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}
-                    </p>
-                  )}
+                  <p className="font-semibold text-slate-900">
+                    {e.patient.firstName} {e.patient.lastName} {e.patient.mrn ? `(${e.patient.mrn})` : ''} — {e.chiefComplaint}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {e.provider?.staff ? `Doctor: Dr. ${e.provider.staff.firstName} ${e.provider.staff.lastName} • ` : ''}
+                    {new Date(e.appointment?.startAt ?? e.startedAt).toLocaleString('en-IN', {
+                      timeZone: 'Asia/Kolkata',
+                      dateStyle: 'medium',
+                      timeStyle: 'short'
+                    })}{' '}
+                    IST
+                  </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <StatusBadge status={e.status} />
@@ -207,9 +291,15 @@ export function NurseVitalsView() {
                 </div>
               </div>
               {e.vitals.length > 0 && (
-                <p className="mt-2 text-xs text-slate-600">
-                  Latest: Temp {e.vitals[0].temperatureCelsius ?? '—'}°C • BP {e.vitals[0].systolicBp ?? '—'}/{e.vitals[0].diastolicBp ?? '—'} • HR {e.vitals[0].heartRateBpm ?? '—'} bpm • SpO2 {e.vitals[0].spo2Percent ?? '—'}%
-                </p>
+                <div className="space-y-1 border-t border-slate-100 pt-2">
+                  {e.vitals.slice(0, 3).map((v) => (
+                    <p key={v.id} className="text-xs text-slate-600">
+                      Temp {v.temperatureCelsius ?? '—'}°C • BP {v.systolicBp ?? '—'}/{v.diastolicBp ?? '—'} mmHg • HR {v.heartRateBpm ?? '—'} bpm • SpO2 {v.spo2Percent ?? '—'}%
+                      {v.recordedByStaff ? ` • Recorded by ${v.recordedByStaff.firstName} ${v.recordedByStaff.lastName}` : ''}
+                      {v.recordedAt ? ` (${new Date(v.recordedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })} IST)` : ''}
+                    </p>
+                  ))}
+                </div>
               )}
             </div>
           );
