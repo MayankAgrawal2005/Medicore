@@ -15,9 +15,9 @@ services:
       - key: ENABLE_EMBEDDED_WORKER
         value: "true"
       - key: EMAIL_EXTERNAL_ENABLED
-        value: "false"
+        sync: false
       - key: EMAIL_PROVIDER
-        value: resend
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
@@ -47,6 +47,14 @@ services:
       - key: WEBHOOK_SIGNING_SECRET
         sync: false
       - key: RESEND_API_KEY
+        sync: false
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
         sync: false
       - key: SMTP_FROM
         value: onboarding@resend.dev

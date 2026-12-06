@@ -33,8 +33,12 @@ const envSchema = z.object({
   SMTP_FROM: z.string().trim().default('noreply@medicore.example'),
   SMTP_FROM_NAME: z.string().trim().default('MediCore Healthcare Simulation'),
   EMAIL_EXTERNAL_ENABLED: boolFromEnv(false),
-  EMAIL_PROVIDER: z.enum(['smtp', 'resend']).default('smtp'),
+  EMAIL_PROVIDER: z.enum(['smtp', 'resend', 'gmail_api']).default('smtp'),
   RESEND_API_KEY: z.string().trim().default(''),
+  GMAIL_USER: z.string().trim().default(''),
+  GMAIL_CLIENT_ID: z.string().trim().default(''),
+  GMAIL_CLIENT_SECRET: z.string().trim().default(''),
+  GMAIL_REFRESH_TOKEN: z.string().trim().default(''),
   INVITATION_TOKEN_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   WEBHOOK_SIGNING_SECRET: z.string().default(''),
   REDIS_URL: z.string().default('redis://127.0.0.1:6379')
